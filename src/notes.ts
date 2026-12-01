@@ -10,9 +10,20 @@ export function frName(midi: number): string {
   return FR[((midi % 12) + 12) % 12];
 }
 
-/** Octave dans la convention où le Do central (60) est Do4 */
+/** Octave en convention française : le Do central (MIDI 60) est Do3 */
 export function octave(midi: number): number {
-  return Math.floor(midi / 12) - 1;
+  return Math.floor(midi / 12) - 2;
+}
+
+/** Nom complet + position par rapport au Do central, pour s'y retrouver sur 88 touches */
+export function describe(midi: number): { name: string; where: string } {
+  const name = `${frName(midi)} ${octave(midi)}`;
+  if (midi === 60) return { name, where: 'le Do central' };
+  const block = Math.floor((midi - 60) / 12);
+  if (block === 0) return { name, where: "dans l'octave du Do central" };
+  const n = Math.abs(block);
+  const oct = n === 1 ? '1 octave' : `${n} octaves`;
+  return { name, where: block < 0 ? `${oct} sous le Do central` : `${oct} au-dessus du Do central` };
 }
 
 /** "C4", "F#3", "Bb2" → numéro MIDI */

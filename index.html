@@ -72,6 +72,8 @@
         <label class="toggle"><input type="checkbox" id="opt-labels" /> Noms des notes</label>
         <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
         <label class="toggle"><input type="checkbox" id="opt-mysound" /> Son de l'app</label>
+        <label class="toggle"><input type="checkbox" id="opt-full" /> Clavier 88 touches</label>
+        <label class="toggle"><input type="checkbox" id="opt-locate" /> Repérage avant de jouer</label>
         <button id="restart" class="btn small">↺ Recommencer</button>
       </div>
 
@@ -82,7 +84,7 @@
             <div class="big">🎹</div>
             <h2>Prête ?</h2>
             <p>Appuie sur <b>n'importe quelle touche du piano</b> pour commencer.</p>
-            <p class="muted">Touches bleues = main droite · Touches orange = main gauche.<br/>Le point bleu sur le clavier indique le Do central.</p>
+            <p class="muted">Touches bleues = main droite · Touches orange = main gauche.<br/>Le point bleu sur le clavier indique le Do central (Do 3), au milieu de ton piano.</p>
             <button id="start-btn" class="btn primary">Commencer</button>
           </div>
         </div>
@@ -99,6 +101,13 @@
               <button id="end-back" class="btn">Autres chansons</button>
             </div>
           </div>
+        </div>
+        <div id="locate-banner" class="locate-banner hidden">
+          <div class="locate-step" id="locate-step"></div>
+          <div class="locate-text">Trouve la note la plus <b id="locate-which"></b> du morceau :
+            <span class="locate-note" id="locate-name"></span> <span class="muted" id="locate-where"></span></div>
+          <div class="locate-hint" id="locate-hint"></div>
+          <button id="locate-skip" class="btn small">Passer</button>
         </div>
         <div id="waiting-tip" class="waiting-tip hidden">La musique t'attend : joue la note qui clignote</div>
       </div>

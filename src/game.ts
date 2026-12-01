@@ -1,4 +1,4 @@
-import { frName, isBlack, octave } from './notes';
+import { describe, frName, isBlack, octave } from './notes';
 import type { Synth } from './synth';
 import type { InputManager } from './input';
 import type { Note, Settings, Song } from './types';
@@ -31,6 +31,20 @@ export interface HudState {
   waiting: boolean;
   started: boolean;
   paused: boolean;
+  phase: Phase;
+  locate?: LocateInfo;
+}
+
+export type Phase = 'locate' | 'ready' | 'playing';
+
+export interface LocateInfo {
+  step: number;
+  total: number;
+  which: 'grave' | 'aiguë' | 'unique';
+  name: string;
+  where: string;
+  hint?: string;
+  hintKind?: 'ok' | 'bad';
 }
 
 const PERFECT = 0.1; // secondes réelles
@@ -70,6 +84,11 @@ export class Game {
   private missed = 0;
   private wrong = 0;
 
+  private phase: Phase = 'ready';
+  private locateTargets: number[] = [];
+  private locateStep = 0;
+  private locateHint: { text: string; kind: 'ok' | 'bad' } | null = null;
+
   private lo = 48;
   private hi = 84;
   private whiteKeys: number[] = [];
@@ -92,6 +111,7 @@ export class Game {
     this.t = first - LEAD_IN;
     this.endT = this.notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0) + 1;
     this.computeRange();
+    this.setupLocate();
     this.unsub = input.onNote((m, on, v) => this.handleNote(m, on, v));
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
@@ -109,7 +129,8 @@ export class Game {
   }
 
   start() {
-    if (this.started) return;
+    if (this.started || this.phase === 'locate') return;
+    this.phase = 'playing';
     this.synth.unlock();
     this.started = true;
     this.last = performance.now();
@@ -135,7 +156,59 @@ export class Game {
 
   // ---------- Clavier affiché ----------
 
+  /** Repérage : on fait trouver la note la plus grave puis la plus aiguë du morceau. */
+  private setupLocate() {
+    const mine = this.notes.filter((n) => n.state === 'pending');
+    const pool = mine.length ? mine : this.notes;
+    if (!this.settings.locate || !pool.length) return;
+    const lo = Math.min(...pool.map((n) => n.midi));
+    const hi = Math.max(...pool.map((n) => n.midi));
+    this.locateTargets = lo === hi ? [lo] : [lo, hi];
+    this.locateStep = 0;
+    this.phase = 'locate';
+  }
+
+  skipLocate() {
+    if (this.phase !== 'locate') return;
+    this.phase = 'ready';
+    this.locateHint = null;
+    this.emitHud();
+  }
+
+  private handleLocate(midi: number) {
+    const target = this.locateTargets[this.locateStep];
+    if (midi === target) {
+      this.pressed.set(midi, 'ok');
+      this.locateStep++;
+      this.locateHint = { text: 'Bravo, c\'est la bonne touche !', kind: 'ok' };
+      if (this.locateStep >= this.locateTargets.length) {
+        this.phase = 'ready';
+        this.locateHint = null;
+      }
+    } else {
+      this.pressed.set(midi, 'bad');
+      this.keyFlash.set(midi, performance.now());
+      let text: string;
+      if (midi % 12 === target % 12) {
+        text = midi < target ? 'Bonne note, mais une octave trop bas : va plus à droite →' : '← Bonne note, mais une octave trop haut : va plus à gauche';
+      } else {
+        const d = Math.abs(midi - target);
+        const far = d > 12 ? 'beaucoup ' : '';
+        text = midi < target ? `Pas tout à fait : va ${far}plus à droite →` : `← Pas tout à fait : va ${far}plus à gauche`;
+      }
+      this.locateHint = { text, kind: 'bad' };
+    }
+    this.emitHud();
+  }
+
   private computeRange() {
+    if (this.settings.keyboard === 'full') {
+      this.lo = 21;
+      this.hi = 108;
+      this.whiteKeys = [];
+      for (let m = 21; m <= 108; m++) if (!isBlack(m)) this.whiteKeys.push(m);
+      return;
+    }
     let lo = 127;
     let hi = 0;
     for (const n of this.notes) {
@@ -178,6 +251,10 @@ export class Game {
     }
     if (!on) {
       this.pressed.delete(midi);
+      return;
+    }
+    if (this.phase === 'locate') {
+      this.handleLocate(midi);
       return;
     }
     if (!this.started) {
@@ -317,7 +394,25 @@ export class Game {
       waiting: this.frozenAt !== null,
       started: this.started,
       paused: this.paused,
+      phase: this.phase,
+      locate: this.locateInfo(),
     });
+  }
+
+  private locateInfo(): LocateInfo | undefined {
+    if (this.phase !== 'locate') return undefined;
+    const target = this.locateTargets[this.locateStep];
+    const d = describe(target);
+    const total = this.locateTargets.length;
+    return {
+      step: this.locateStep + 1,
+      total,
+      which: total === 1 ? 'unique' : this.locateStep === 0 ? 'grave' : 'aiguë',
+      name: d.name,
+      where: d.where,
+      hint: this.locateHint?.text,
+      hintKind: this.locateHint?.kind,
+    };
   }
 
   // ---------- Dessin ----------
@@ -392,7 +487,7 @@ export class Game {
       if (yBottom < -10) break;
       if (n.midi < this.lo || n.midi > this.hi) continue;
 
-      if (n.state === 'pending' && nextPending && n.time - nextPending.time < 0.03) hints.set(n.midi, n.hand);
+      if (this.phase !== 'locate' && n.state === 'pending' && nextPending && n.time - nextPending.time < 0.03) hints.set(n.midi, n.hand);
 
       const g = this.keyGeom(n.midi, W);
       const pad = g.black ? 1 : 3;
@@ -435,7 +530,10 @@ export class Game {
     ctx.fillRect(0, hitY - 2, W, 3);
 
     // clavier
-    this.drawKeyboard(ctx, W, hitY, kbH, hints, now);
+    const target = this.phase === 'locate' ? this.locateTargets[this.locateStep] : undefined;
+    this.drawKeyboard(ctx, W, hitY, kbH, hints, now, target);
+    if (target !== undefined) this.drawLocateMarker(ctx, W, hitY, target, now);
+    if (this.settings.keyboard === 'fit') this.drawMiniMap(ctx, W, target);
 
     // textes "Parfait !"
     this.flashes = this.flashes.filter((f) => now - f.born < 700);
@@ -458,6 +556,7 @@ export class Game {
     kbH: number,
     hints: Map<number, 'R' | 'L'>,
     now: number,
+    target?: number,
   ) {
     const blackH = kbH * 0.62;
     const keyColor = (m: number, base: string) => {
@@ -465,6 +564,7 @@ export class Game {
       if (p === 'ok') return '#5ee39a';
       if (p === 'bad') return '#ff5d73';
       if (p === 'neutral') return '#b9c2ff';
+      if (m === target) return mix(base, '#ffd34d', 0.45 + 0.4 * Math.sin(now / 150));
       const hint = hints.get(m);
       if (hint) {
         const k = 0.55 + 0.45 * Math.sin(now / 180);
@@ -505,7 +605,77 @@ export class Game {
       ctx.fill();
     }
   }
+
+  /** Flèche dorée au-dessus de la touche à trouver pendant le repérage. */
+  private drawLocateMarker(ctx: CanvasRenderingContext2D, W: number, hitY: number, midi: number, now: number) {
+    const g = this.keyGeom(midi, W);
+    const cx = g.x + g.w / 2;
+    const bob = Math.sin(now / 220) * 6;
+    const y = hitY - 18 + bob;
+    ctx.fillStyle = '#ffd34d';
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 12);
+    ctx.lineTo(cx - 12, y - 6);
+    ctx.lineTo(cx + 12, y - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(cx - 4, y - 40, 8, 36);
+    ctx.font = '700 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const label = `${frName(midi)} ${octave(midi)}`;
+    const tx = Math.max(40, Math.min(W - 40, cx));
+    ctx.fillText(label, tx, y - 46);
+  }
+
+  /** Mini-carte des 88 touches : montre où se trouve la zone affichée sur le vrai piano. */
+  private drawMiniMap(ctx: CanvasRenderingContext2D, W: number, target?: number) {
+    const mapW = Math.min(420, W - 24);
+    const x0 = 12;
+    const y0 = 10;
+    const h = 30;
+    const whites: number[] = [];
+    for (let m = 21; m <= 108; m++) if (!isBlack(m)) whites.push(m);
+    const ww = mapW / whites.length;
+    const xOf = (m: number) => {
+      if (!isBlack(m)) return { x: x0 + whites.indexOf(m) * ww, w: ww };
+      return { x: x0 + (whites.indexOf(m - 1) + 1) * ww - ww * 0.35, w: ww * 0.7 };
+    };
+    ctx.fillStyle = 'rgba(11,14,29,0.85)';
+    roundRect(ctx, x0 - 6, y0 - 6, mapW + 12, h + 24, 8);
+    ctx.fill();
+    for (const m of whites) {
+      const k = xOf(m);
+      const inView = m >= this.lo && m <= this.hi;
+      ctx.fillStyle = this.pressed.has(m) ? '#5ee39a' : m === target ? '#ffd34d' : inView ? '#f4f5fb' : '#6b7192';
+      ctx.fillRect(k.x + 0.5, y0, Math.max(1, k.w - 1), h);
+    }
+    for (let m = 21; m <= 108; m++) {
+      if (!isBlack(m)) continue;
+      const k = xOf(m);
+      ctx.fillStyle = this.pressed.has(m) ? '#5ee39a' : m === target ? '#ffd34d' : '#1b1e2e';
+      ctx.fillRect(k.x, y0, k.w, h * 0.6);
+    }
+    // cadre de la zone affichée
+    const a = xOf(this.lo);
+    const b = xOf(this.hi);
+    ctx.strokeStyle = '#6c7cff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(a.x - 1, y0 - 2, b.x + b.w - a.x + 2, h + 4);
+    // Do central
+    const c = xOf(60);
+    ctx.fillStyle = '#2563c9';
+    ctx.beginPath();
+    ctx.arc(c.x + c.w / 2, y0 + h - 5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9aa1c7';
+    ctx.font = '500 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Ton piano (88 touches) · cadre bleu = zone affichée', x0, y0 + h + 3);
+  }
 }
+
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));

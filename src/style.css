@@ -146,7 +146,7 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
 .stats b { font-size: 20px; }
 .stats span { font-size: 11px; color: var(--muted); }
 .waiting-tip {
-  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
   background: rgba(255,224,102,.12); color: var(--gold); border: 1px solid rgba(255,224,102,.35);
   padding: 6px 14px; border-radius: 999px; font-size: 14px; pointer-events: none;
 }
@@ -182,3 +182,17 @@ dialog .actions { justify-content: flex-end; margin-top: 16px; }
   .lib-main { padding: 16px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------- Repérage des touches ---------- */
+.locate-banner {
+  position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
+  width: min(620px, calc(100% - 32px)); text-align: center;
+  background: rgba(21,26,51,.95); border: 1px solid rgba(255,211,77,.5); border-radius: 16px;
+  padding: 14px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+.locate-step { font-size: 12px; color: var(--gold); font-weight: 700; margin-bottom: 4px; }
+.locate-text { font-size: 17px; line-height: 1.5; }
+.locate-note { color: var(--gold); font-weight: 800; font-size: 20px; }
+.locate-hint { min-height: 1.5em; margin: 6px 0 8px; font-weight: 600; }
+.locate-hint.bad { color: var(--bad); }
+.locate-hint.ok { color: var(--ok); }

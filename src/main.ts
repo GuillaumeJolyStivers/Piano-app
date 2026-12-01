@@ -209,7 +209,6 @@ function startGame() {
   if (!current) return;
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
-  $('overlay-start').classList.remove('hidden');
   game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, onHud, onEnd);
 }
 
@@ -218,7 +217,18 @@ function onHud(h: HudState) {
   $('hud-combo').textContent = String(h.combo);
   $('hud-acc').textContent = `${Math.round(h.accuracy * 100)}%`;
   $('progress-fill').style.width = `${h.progress * 100}%`;
-  if (h.started) $('overlay-start').classList.add('hidden');
+  $('overlay-start').classList.toggle('hidden', h.phase !== 'ready');
+  $('locate-banner').classList.toggle('hidden', h.phase !== 'locate');
+  if (h.locate) {
+    const l = h.locate;
+    $('locate-step').textContent = l.total > 1 ? `Repérage ${l.step}/${l.total}` : 'Repérage';
+    $('locate-which').textContent = l.which === 'unique' ? 'utilisée' : l.which;
+    $('locate-name').textContent = l.name;
+    $('locate-where').textContent = `(${l.where})`;
+    const hint = $('locate-hint');
+    hint.textContent = l.hint ?? 'Elle clignote en jaune sur le clavier.';
+    hint.className = 'locate-hint' + (l.hintKind ? ' ' + l.hintKind : '');
+  }
   $('overlay-pause').classList.toggle('hidden', !h.paused);
   $('waiting-tip').classList.toggle('hidden', !h.waiting);
 }
@@ -254,6 +264,8 @@ function syncControls() {
   $<HTMLInputElement>('opt-labels').checked = settings.labels;
   $<HTMLInputElement>('opt-accomp').checked = settings.accompaniment;
   $<HTMLInputElement>('opt-mysound').checked = settings.mySound;
+  $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
+  $<HTMLInputElement>('opt-locate').checked = settings.locate;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
   $('speed-val').textContent = `${Math.round(settings.speed * 100)}%`;
 }
@@ -276,6 +288,11 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
   synth.unlock();
   updateSettings({ mySound: (e.target as HTMLInputElement).checked });
 });
+$<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
+  updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
+);
+$<HTMLInputElement>('opt-locate').addEventListener('change', (e) => updateSettings({ locate: (e.target as HTMLInputElement).checked }, true));
+$('locate-skip').addEventListener('click', () => game?.skipLocate());
 $<HTMLInputElement>('opt-speed').addEventListener('input', (e) => updateSettings({ speed: Number((e.target as HTMLInputElement).value) }));
 
 // Ne pas laisser les contrôles garder le focus (sinon Espace les déclenche)
@@ -299,6 +316,7 @@ window.addEventListener('keydown', (e) => {
   if (!$('game').classList.contains('active')) return;
   if (e.code === 'Space') {
     e.preventDefault();
+    if (!$('locate-banner').classList.contains('hidden')) return;
     if ($('overlay-start').classList.contains('hidden')) game?.togglePause();
     else game?.start();
   }

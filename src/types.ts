@@ -31,6 +31,8 @@ export interface Settings {
   labels: boolean;
   mySound: boolean; // l'app joue aussi le son des touches (utile sans piano)
   accompaniment: boolean; // l'app joue la main qui n'est pas travaillée
+  keyboard: 'fit' | 'full'; // clavier ajusté au morceau, ou les 88 touches
+  locate: boolean; // repérage des touches extrêmes avant de jouer
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -40,4 +42,6 @@ export const DEFAULT_SETTINGS: Settings = {
   labels: true,
   mySound: false,
   accompaniment: true,
+  keyboard: 'fit',
+  locate: true,
 };
