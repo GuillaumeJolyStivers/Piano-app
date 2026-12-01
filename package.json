@@ -1,0 +1,23 @@
+{
+  "name": "piano-rythme",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "predev": "node scripts/copy-model.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-model.mjs",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
+  },
+  "dependencies": {
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tonejs/midi": "^2.0.28"
+  },
+  "private": true,
+  "type": "module"
+}

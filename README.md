@@ -1,0 +1,36 @@
+# 🎹 Piano Rythme
+
+Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue sur le vrai piano branché en USB.
+
+## Fonctionnalités
+
+- **Piano USB (MIDI)** : détecté automatiquement dans Google Chrome.
+- **Mode attente** : la musique s'arrête jusqu'à ce que la bonne note soit jouée.
+- **Main droite / main gauche / deux mains** : la main non travaillée est jouée par l'app (accompagnement).
+- **Vitesse réglable** de 25 % à 150 %.
+- **Noms des notes** (Do, Ré, Mi…) sur les notes et sur le clavier, Do central repéré.
+- **Score, combos, étoiles**, meilleurs résultats sauvegardés.
+- **Chansons de départ** du niveau 1 au niveau 4.
+- **Import de fichiers MIDI** (séparation automatique des deux mains).
+- **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
+  puis nettoyage et arrangement en 3 difficultés (facile / moyen / complet).
+
+## Utilisation
+
+Ouvrir le lien GitHub Pages du projet dans **Google Chrome** (Safari ne gère pas le MIDI), brancher le piano en USB,
+accepter la demande d'accès MIDI.
+
+Sans piano, le clavier de l'ordinateur fonctionne pour tester (rangée Q S D F G H J K = Do → Do).
+
+## Développement
+
+```bash
+npm install
+npm run dev
+```
+
+## Feuille de route
+
+- [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
+- [ ] Étape 2 : app Mac (Tauri) avec MIDI natif et conversion de qualité supérieure
+  (séparation des instruments avec Demucs avant la transcription)

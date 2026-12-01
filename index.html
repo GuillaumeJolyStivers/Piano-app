@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Piano Rythme</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>" />
+  </head>
+  <body>
+    <!-- Bibliothèque -->
+    <section id="library" class="screen active">
+      <header class="topbar">
+        <div class="brand">🎹 <span>Piano Rythme</span></div>
+        <div id="midi-status" class="status">Recherche du piano…</div>
+      </header>
+
+      <main class="lib-main">
+        <div class="hero">
+          <h1>Choisis une chanson</h1>
+          <p>Branche ton piano en USB, choisis un morceau, et joue les notes quand elles touchent la ligne.
+            En <b>mode attente</b>, la musique t'attend : prends ton temps !</p>
+          <div class="actions">
+            <label class="btn primary">
+              🎵 Convertir un MP3…
+              <input id="audio-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg" hidden />
+            </label>
+            <label class="btn">
+              📄 Importer un fichier MIDI…
+              <input id="midi-file" type="file" accept=".mid,.midi,audio/midi" hidden />
+            </label>
+          </div>
+        </div>
+
+        <h2>Pour commencer</h2>
+        <div id="builtin-list" class="grid"></div>
+
+        <h2>Mes morceaux</h2>
+        <div id="user-list" class="grid"></div>
+        <p id="user-empty" class="muted">Aucun morceau pour l'instant. Convertis un MP3 ou importe un fichier MIDI.</p>
+
+        <details class="help">
+          <summary>Pas de piano sous la main ?</summary>
+          <p>Tu peux tester avec le clavier de l'ordinateur : la rangée <kbd>Q</kbd>/<kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd>… joue Do Ré Mi Fa…
+            (la rangée du dessus pour les dièses), <kbd>W</kbd>/<kbd>Z</kbd> et <kbd>X</kbd> changent d'octave. Active « Son de l'app » pendant le jeu pour entendre les notes.</p>
+        </details>
+      </main>
+    </section>
+
+    <!-- Jeu -->
+    <section id="game" class="screen">
+      <header class="game-bar">
+        <button id="back" class="btn small">← Retour</button>
+        <div class="title-wrap">
+          <div id="game-title" class="game-title"></div>
+          <div class="progress"><div id="progress-fill"></div></div>
+        </div>
+        <div class="hud">
+          <div><span class="hud-label">Score</span><span id="hud-score">0</span></div>
+          <div><span class="hud-label">Combo</span><span id="hud-combo">0</span></div>
+          <div><span class="hud-label">Précision</span><span id="hud-acc">100%</span></div>
+        </div>
+      </header>
+
+      <div class="controls">
+        <div class="seg" id="hands-seg" role="group" aria-label="Mains">
+          <button data-hands="L">Main gauche</button>
+          <button data-hands="both">Deux mains</button>
+          <button data-hands="R">Main droite</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="opt-wait" /> Mode attente</label>
+        <label class="speed">Vitesse <input type="range" id="opt-speed" min="0.25" max="1.5" step="0.05" /> <span id="speed-val"></span></label>
+        <label class="toggle"><input type="checkbox" id="opt-labels" /> Noms des notes</label>
+        <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
+        <label class="toggle"><input type="checkbox" id="opt-mysound" /> Son de l'app</label>
+        <button id="restart" class="btn small">↺ Recommencer</button>
+      </div>
+
+      <div class="stage">
+        <canvas id="canvas"></canvas>
+        <div id="overlay-start" class="overlay">
+          <div class="card">
+            <div class="big">🎹</div>
+            <h2>Prête ?</h2>
+            <p>Appuie sur <b>n'importe quelle touche du piano</b> pour commencer.</p>
+            <p class="muted">Touches bleues = main droite · Touches orange = main gauche.<br/>Le point bleu sur le clavier indique le Do central.</p>
+            <button id="start-btn" class="btn primary">Commencer</button>
+          </div>
+        </div>
+        <div id="overlay-pause" class="overlay hidden">
+          <div class="card"><h2>Pause</h2><p>Appuie sur <kbd>Espace</kbd> pour reprendre.</p></div>
+        </div>
+        <div id="overlay-end" class="overlay hidden">
+          <div class="card">
+            <div id="end-stars" class="stars"></div>
+            <h2 id="end-title">Bravo !</h2>
+            <div class="stats" id="end-stats"></div>
+            <div class="actions">
+              <button id="end-retry" class="btn primary">Rejouer</button>
+              <button id="end-back" class="btn">Autres chansons</button>
+            </div>
+          </div>
+        </div>
+        <div id="waiting-tip" class="waiting-tip hidden">La musique t'attend : joue la note qui clignote</div>
+      </div>
+    </section>
+
+    <!-- Conversion audio -->
+    <dialog id="convert-dialog">
+      <form method="dialog" id="convert-form">
+        <h2>Convertir un morceau</h2>
+        <p class="muted" id="convert-file"></p>
+        <label>Titre <input id="convert-title" required maxlength="80" /></label>
+        <fieldset>
+          <legend>Difficulté</legend>
+          <label><input type="radio" name="diff" value="easy" checked /> <b>Facile</b> : la mélodie seule, main droite</label>
+          <label><input type="radio" name="diff" value="medium" /> <b>Moyen</b> : mélodie + quelques basses main gauche</label>
+          <label><input type="radio" name="diff" value="full" /> <b>Complet</b> : mélodie, basses et accords</label>
+        </fieldset>
+        <p class="note">💡 La conversion marche le mieux avec du <b>piano seul</b> ou une mélodie bien claire.
+          Pour une chanson avec chant et batterie, le résultat sera une version simplifiée.
+          Pour une qualité parfaite, cherche plutôt le fichier MIDI du morceau.</p>
+        <div id="convert-progress" class="hidden">
+          <div class="progress big"><div id="convert-fill"></div></div>
+          <p id="convert-stage" class="muted"></p>
+        </div>
+        <p id="convert-error" class="error hidden"></p>
+        <div class="actions">
+          <button type="button" id="convert-cancel" class="btn">Annuler</button>
+          <button type="submit" id="convert-go" class="btn primary">Convertir</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

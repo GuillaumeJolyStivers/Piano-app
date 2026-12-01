@@ -1,0 +1,529 @@
+import { frName, isBlack, octave } from './notes';
+import type { Synth } from './synth';
+import type { InputManager } from './input';
+import type { Note, Settings, Song } from './types';
+
+type NoteState = 'pending' | 'hit' | 'missed' | 'auto';
+
+interface GNote extends Note {
+  state: NoteState;
+  played: boolean; // pour l'accompagnement auto
+  judge?: 'perfect' | 'good';
+}
+
+export interface GameResult {
+  perfect: number;
+  good: number;
+  missed: number;
+  wrong: number;
+  total: number;
+  score: number;
+  maxCombo: number;
+  accuracy: number; // 0..1
+  stars: number; // 0..3
+}
+
+export interface HudState {
+  score: number;
+  combo: number;
+  progress: number;
+  accuracy: number;
+  waiting: boolean;
+  started: boolean;
+  paused: boolean;
+}
+
+const PERFECT = 0.1; // secondes réelles
+const GOOD = 0.22;
+const EARLY = 0.35;
+const LEAD_IN = 3; // secondes avant la première note
+const VISIBLE_SECONDS = 3.2;
+
+const COLORS = {
+  R: { main: '#4f9dff', light: '#9cc7ff', dark: '#2563c9' },
+  L: { main: '#ff9f43', light: '#ffc98f', dark: '#c96d12' },
+};
+
+export class Game {
+  private notes: GNote[];
+  private t: number;
+  private endT: number;
+  private last = 0;
+  private raf = 0;
+  private started = false;
+  private paused = false;
+  private finished = false;
+  private frozenAt: number | null = null; // performance.now() du gel en mode attente
+  private autoPtr = 0;
+  private wasWaiting = false;
+  private lastHud = 0;
+  private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
+  private flashes: { text: string; x: number; y: number; born: number; color: string }[] = [];
+  private keyFlash = new Map<number, number>();
+  private unsub: () => void;
+
+  private score = 0;
+  private combo = 0;
+  private maxCombo = 0;
+  private perfect = 0;
+  private good = 0;
+  private missed = 0;
+  private wrong = 0;
+
+  private lo = 48;
+  private hi = 84;
+  private whiteKeys: number[] = [];
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private song: Song,
+    private settings: Settings,
+    input: InputManager,
+    private synth: Synth,
+    private onHud: (h: HudState) => void,
+    private onEnd: (r: GameResult) => void,
+  ) {
+    this.notes = song.notes.map((n) => ({
+      ...n,
+      state: this.isMine(n) ? 'pending' : 'auto',
+      played: false,
+    }));
+    const first = this.notes.length ? this.notes[0].time : 0;
+    this.t = first - LEAD_IN;
+    this.endT = this.notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0) + 1;
+    this.computeRange();
+    this.unsub = input.onNote((m, on, v) => this.handleNote(m, on, v));
+    this.loop = this.loop.bind(this);
+    this.raf = requestAnimationFrame(this.loop);
+    this.emitHud();
+  }
+
+  private isMine(n: Note) {
+    return this.settings.hands === 'both' || this.settings.hands === n.hand;
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.unsub();
+    this.synth.allOff();
+  }
+
+  start() {
+    if (this.started) return;
+    this.synth.unlock();
+    this.started = true;
+    this.last = performance.now();
+  }
+
+  togglePause() {
+    if (!this.started || this.finished) return;
+    this.paused = !this.paused;
+    if (this.paused) this.synth.allOff();
+    this.last = performance.now();
+    this.emitHud();
+  }
+
+  updateSettings(s: Settings) {
+    const handsChanged = s.hands !== this.settings.hands;
+    this.settings = s;
+    if (handsChanged) {
+      for (const n of this.notes) {
+        if (n.state === 'pending' || n.state === 'auto') n.state = this.isMine(n) ? 'pending' : 'auto';
+      }
+    }
+  }
+
+  // ---------- Clavier affiché ----------
+
+  private computeRange() {
+    let lo = 127;
+    let hi = 0;
+    for (const n of this.notes) {
+      lo = Math.min(lo, n.midi);
+      hi = Math.max(hi, n.midi);
+    }
+    if (lo > hi) { lo = 48; hi = 72; }
+    lo -= 2;
+    hi += 2;
+    // au moins 2 octaves et demie, centrées
+    while (hi - lo < 30) { lo--; hi++; }
+    lo = Math.max(21, lo);
+    hi = Math.min(108, hi);
+    // on commence sur un Do ou un Fa pour un clavier lisible
+    while (lo > 21 && lo % 12 !== 0 && lo % 12 !== 5) lo--;
+    while (isBlack(hi)) hi++;
+    this.lo = lo;
+    this.hi = hi;
+    this.whiteKeys = [];
+    for (let m = lo; m <= hi; m++) if (!isBlack(m)) this.whiteKeys.push(m);
+  }
+
+  private keyGeom(midi: number, width: number) {
+    const ww = width / this.whiteKeys.length;
+    if (!isBlack(midi)) {
+      const i = this.whiteKeys.indexOf(midi);
+      return { x: i * ww, w: ww, black: false };
+    }
+    const i = this.whiteKeys.indexOf(midi - 1);
+    const bw = ww * 0.6;
+    return { x: (i + 1) * ww - bw / 2, w: bw, black: true };
+  }
+
+  // ---------- Entrées ----------
+
+  private handleNote(midi: number, on: boolean, vel: number) {
+    if (this.settings.mySound) {
+      if (on) this.synth.noteOn(midi, vel);
+      else this.synth.noteOff(midi);
+    }
+    if (!on) {
+      this.pressed.delete(midi);
+      return;
+    }
+    if (!this.started) {
+      this.start();
+      this.pressed.set(midi, 'neutral');
+      return;
+    }
+    if (this.paused || this.finished) {
+      this.pressed.set(midi, 'neutral');
+      return;
+    }
+
+    const speed = this.settings.speed;
+    let best: GNote | null = null;
+    for (const n of this.notes) {
+      if (n.state !== 'pending' || n.midi !== midi) continue;
+      const ahead = n.time - this.t; // >0 : la note n'est pas encore arrivée
+      if (ahead > EARLY * speed) break; // notes triées : inutile d'aller plus loin
+      if (!this.settings.wait && -ahead > GOOD * speed) continue;
+      best = n;
+      break;
+    }
+
+    if (!best) {
+      this.wrong++;
+      this.combo = 0;
+      this.pressed.set(midi, 'bad');
+      this.keyFlash.set(midi, performance.now());
+      this.emitHud();
+      return;
+    }
+
+    let err = Math.abs(best.time - this.t) / speed;
+    if (this.settings.wait && this.frozenAt !== null && best.time <= this.t + 1e-6) {
+      err = (performance.now() - this.frozenAt) / 1000;
+    }
+    best.state = 'hit';
+    best.judge = err <= PERFECT ? 'perfect' : 'good';
+    if (best.judge === 'perfect') this.perfect++;
+    else this.good++;
+    this.combo++;
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    const mult = 1 + Math.min(3, Math.floor(this.combo / 10));
+    this.score += (best.judge === 'perfect' ? 100 : 60) * mult;
+    this.pressed.set(midi, 'ok');
+
+    const g = this.keyGeom(midi, this.canvas.clientWidth);
+    this.flashes.push({
+      text: best.judge === 'perfect' ? 'Parfait !' : 'Bien',
+      x: g.x + g.w / 2,
+      y: 0,
+      born: performance.now(),
+      color: best.judge === 'perfect' ? '#5ee39a' : '#ffe066',
+    });
+    this.emitHud();
+  }
+
+  // ---------- Boucle ----------
+
+  private loop(now: number) {
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    if (this.started && !this.paused && !this.finished) this.advance(dt, now);
+    this.draw(now);
+  }
+
+  private advance(dt: number, now: number) {
+    let nt = this.t + dt * this.settings.speed;
+
+    if (this.settings.wait) {
+      const blocking = this.notes.find((n) => n.state === 'pending');
+      if (blocking && nt >= blocking.time) {
+        nt = Math.max(this.t, blocking.time);
+        if (this.frozenAt === null) this.frozenAt = now;
+      } else {
+        this.frozenAt = null;
+      }
+    } else {
+      for (const n of this.notes) {
+        if (n.time > nt) break;
+        if (n.state === 'pending' && (nt - n.time) / this.settings.speed > GOOD) {
+          n.state = 'missed';
+          this.missed++;
+          this.combo = 0;
+        }
+      }
+    }
+
+    // accompagnement : la main non travaillée est jouée par l'app
+    while (this.autoPtr < this.notes.length && this.notes[this.autoPtr].time <= nt) {
+      const n = this.notes[this.autoPtr++];
+      if (n.state === 'auto' && !n.played && this.settings.accompaniment) {
+        this.synth.noteOn(n.midi, 70, n.dur / this.settings.speed);
+      }
+      n.played = true;
+    }
+
+    this.t = nt;
+    if (this.t >= this.endT) this.finish();
+    const waiting = this.frozenAt !== null;
+    if (waiting !== this.wasWaiting || now - this.lastHud > 100) this.emitHud();
+    this.wasWaiting = waiting;
+  }
+
+  private finish() {
+    this.finished = true;
+    this.synth.allOff();
+    const total = this.notes.filter((n) => n.state === 'hit' || n.state === 'missed' || n.state === 'pending').length;
+    const hits = this.perfect + this.good;
+    const accuracy = total === 0 ? 1 : hits / (total + this.wrong * 0.5);
+    const clamped = Math.max(0, Math.min(1, accuracy));
+    const stars = clamped >= 0.95 ? 3 : clamped >= 0.8 ? 2 : clamped >= 0.6 ? 1 : 0;
+    this.onEnd({
+      perfect: this.perfect,
+      good: this.good,
+      missed: this.missed,
+      wrong: this.wrong,
+      total,
+      score: this.score,
+      maxCombo: this.maxCombo,
+      accuracy: clamped,
+      stars,
+    });
+  }
+
+  private emitHud() {
+    this.lastHud = performance.now();
+    const first = this.notes.length ? this.notes[0].time - LEAD_IN : 0;
+    const hits = this.perfect + this.good;
+    const attempts = hits + this.missed + this.wrong;
+    this.onHud({
+      score: this.score,
+      combo: this.combo,
+      progress: Math.max(0, Math.min(1, (this.t - first) / (this.endT - first))),
+      accuracy: attempts ? hits / attempts : 1,
+      waiting: this.frozenAt !== null,
+      started: this.started,
+      paused: this.paused,
+    });
+  }
+
+  // ---------- Dessin ----------
+
+  private draw(now: number) {
+    const c = this.canvas;
+    const dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+    }
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const kbH = Math.min(170, Math.max(90, H * 0.22));
+    const hitY = H - kbH;
+    const pps = hitY / VISIBLE_SECONDS;
+
+    // fond
+    const bg = ctx.createLinearGradient(0, 0, 0, hitY);
+    bg.addColorStop(0, '#0d1022');
+    bg.addColorStop(1, '#171b36');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // couloirs des touches noires
+    for (let m = this.lo; m <= this.hi; m++) {
+      if (!isBlack(m)) continue;
+      const g = this.keyGeom(m, W);
+      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      ctx.fillRect(g.x, 0, g.w, hitY);
+    }
+    // séparations aux Do et Fa
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1;
+    for (const m of this.whiteKeys) {
+      if (m % 12 !== 0 && m % 12 !== 5) continue;
+      const g = this.keyGeom(m, W);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(g.x) + 0.5, 0);
+      ctx.lineTo(Math.round(g.x) + 0.5, hitY);
+      ctx.stroke();
+    }
+
+    // lignes de mesure
+    if (this.song.bpm > 0) {
+      const beat = 60 / this.song.bpm;
+      const startB = Math.floor(this.t / beat);
+      const endB = Math.ceil((this.t + VISIBLE_SECONDS) / beat);
+      for (let b = Math.max(0, startB); b <= endB; b++) {
+        const y = hitY - (b * beat - this.t) * pps;
+        if (y < 0 || y > hitY) continue;
+        const bar = b % this.song.beatsPerBar === 0;
+        ctx.strokeStyle = bar ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.04)';
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y) + 0.5);
+        ctx.lineTo(W, Math.round(y) + 0.5);
+        ctx.stroke();
+      }
+    }
+
+    // notes qui tombent
+    const hints = new Map<number, 'R' | 'L'>();
+    const nextPending = this.notes.find((n) => n.state === 'pending');
+    for (const n of this.notes) {
+      const yBottom = hitY - (n.time - this.t) * pps;
+      const h = Math.max(10, n.dur * pps);
+      const yTop = yBottom - h;
+      if (yTop > hitY + 4 && n.state !== 'pending') continue;
+      if (yBottom < -10) break;
+      if (n.midi < this.lo || n.midi > this.hi) continue;
+
+      if (n.state === 'pending' && nextPending && n.time - nextPending.time < 0.03) hints.set(n.midi, n.hand);
+
+      const g = this.keyGeom(n.midi, W);
+      const pad = g.black ? 1 : 3;
+      const x = g.x + pad;
+      const w = g.w - pad * 2;
+      const col = COLORS[n.hand];
+      let alpha = 1;
+      let fill = col.main;
+      if (n.state === 'auto') { alpha = 0.35; fill = col.light; }
+      if (n.state === 'hit') { alpha = Math.max(0, 0.6 - (this.t - n.time) * 0.8); fill = '#5ee39a'; }
+      if (n.state === 'missed') { alpha = 0.45; fill = '#ff5d73'; }
+      if (alpha <= 0) continue;
+      const yClip = Math.min(yBottom, n.state === 'pending' ? yBottom : hitY);
+      const drawH = Math.max(0, yClip - yTop);
+      if (drawH <= 0) continue;
+
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = fill;
+      roundRect(ctx, x, yTop, w, drawH, Math.min(6, w / 3));
+      ctx.fill();
+      if (n.state === 'pending') {
+        ctx.strokeStyle = col.dark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (this.settings.labels && n.state !== 'hit' && w >= 14 && drawH >= 16) {
+        ctx.fillStyle = n.state === 'auto' ? 'rgba(0,0,0,0.6)' : '#0b0e1d';
+        ctx.font = `600 ${Math.min(13, w * 0.42)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(frName(n.midi), x + w / 2, yClip - 3);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // ligne de frappe
+    const waiting = this.frozenAt !== null;
+    const pulse = waiting ? 0.5 + 0.5 * Math.sin(now / 160) : 0;
+    ctx.fillStyle = waiting ? `rgba(255,224,102,${0.5 + pulse * 0.5})` : 'rgba(255,255,255,0.7)';
+    ctx.fillRect(0, hitY - 2, W, 3);
+
+    // clavier
+    this.drawKeyboard(ctx, W, hitY, kbH, hints, now);
+
+    // textes "Parfait !"
+    this.flashes = this.flashes.filter((f) => now - f.born < 700);
+    for (const f of this.flashes) {
+      const k = (now - f.born) / 700;
+      ctx.globalAlpha = 1 - k;
+      ctx.fillStyle = f.color;
+      ctx.font = '700 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(f.text, f.x, hitY - 12 - k * 40);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawKeyboard(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    top: number,
+    kbH: number,
+    hints: Map<number, 'R' | 'L'>,
+    now: number,
+  ) {
+    const blackH = kbH * 0.62;
+    const keyColor = (m: number, base: string) => {
+      const p = this.pressed.get(m);
+      if (p === 'ok') return '#5ee39a';
+      if (p === 'bad') return '#ff5d73';
+      if (p === 'neutral') return '#b9c2ff';
+      const hint = hints.get(m);
+      if (hint) {
+        const k = 0.55 + 0.45 * Math.sin(now / 180);
+        return mix(base, COLORS[hint].main, 0.35 + 0.4 * k);
+      }
+      const fl = this.keyFlash.get(m);
+      if (fl && now - fl < 250) return '#ff5d73';
+      return base;
+    };
+
+    for (const m of this.whiteKeys) {
+      const g = this.keyGeom(m, W);
+      ctx.fillStyle = keyColor(m, '#f4f5fb');
+      ctx.fillRect(g.x + 1, top + 1, g.w - 2, kbH - 2);
+      if (this.settings.labels && g.w >= 16) {
+        ctx.fillStyle = m === 60 ? '#2563c9' : '#6a7090';
+        ctx.font = `${m === 60 ? 700 : 500} ${Math.min(12, g.w * 0.38)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(frName(m), g.x + g.w / 2, top + kbH - 6);
+        if (m % 12 === 0) {
+          ctx.font = `500 ${Math.min(10, g.w * 0.3)}px system-ui, sans-serif`;
+          ctx.fillText(String(octave(m)), g.x + g.w / 2, top + kbH - 20);
+        }
+      }
+      if (m === 60) {
+        ctx.fillStyle = '#2563c9';
+        ctx.beginPath();
+        ctx.arc(g.x + g.w / 2, top + kbH * 0.55, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (let m = this.lo; m <= this.hi; m++) {
+      if (!isBlack(m)) continue;
+      const g = this.keyGeom(m, W);
+      ctx.fillStyle = keyColor(m, '#1b1e2e');
+      roundRect(ctx, g.x, top, g.w, blackH, 3);
+      ctx.fill();
+    }
+  }
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function mix(a: string, b: string, k: number): string {
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const ch = (p: number, s: number) => (p >> s) & 255;
+  const r = Math.round(ch(pa, 16) * (1 - k) + ch(pb, 16) * k);
+  const g = Math.round(ch(pa, 8) * (1 - k) + ch(pb, 8) * k);
+  const bl = Math.round(ch(pa, 0) * (1 - k) + ch(pb, 0) * k);
+  return `rgb(${r},${g},${bl})`;
+}

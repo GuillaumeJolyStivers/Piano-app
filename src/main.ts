@@ -1,0 +1,308 @@
+import './style.css';
+import { Game, type GameResult, type HudState } from './game';
+import { InputManager } from './input';
+import { importMidiFile } from './midi-import';
+import { BUILTIN_SONGS } from './songs';
+import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
+import { Synth } from './synth';
+import type { Settings, Song } from './types';
+import type { Difficulty } from './arrange';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const input = new InputManager();
+const synth = new Synth();
+let settings: Settings = loadSettings();
+let userSongs: Song[] = loadUserSongs();
+let game: Game | null = null;
+let current: Song | null = null;
+
+// ---------------- Statut MIDI ----------------
+
+input.onStatus((s) => {
+  const el = $('midi-status');
+  el.classList.remove('ok', 'warn');
+  if (!s.supported) {
+    el.textContent = '⚠️ Ouvre cette page dans Google Chrome pour connecter le piano';
+    el.classList.add('warn');
+  } else if (s.error) {
+    el.textContent = '⚠️ ' + s.error;
+    el.classList.add('warn');
+  } else if (s.devices.length) {
+    el.textContent = '🟢 Piano connecté : ' + s.devices.join(', ');
+    el.classList.add('ok');
+  } else {
+    el.textContent = '🔌 Aucun piano détecté : branche le câble USB';
+    el.classList.add('warn');
+  }
+});
+void input.init();
+
+// ---------------- Bibliothèque ----------------
+
+function bestKey(song: Song) {
+  return `${song.id}:${settings.hands}`;
+}
+
+function songCard(song: Song, removable: boolean): HTMLElement {
+  const best = loadBest();
+  const stars = Math.max(
+    best[`${song.id}:R`]?.stars ?? 0,
+    best[`${song.id}:L`]?.stars ?? 0,
+    best[`${song.id}:both`]?.stars ?? 0,
+  );
+  const hands = new Set(song.notes.map((n) => n.hand));
+  const handsLabel = hands.size === 2 ? 'Deux mains' : hands.has('L') ? 'Main gauche' : 'Main droite';
+  const duration = song.notes.length ? song.notes[song.notes.length - 1].time : 0;
+
+  const card = document.createElement('button');
+  card.className = 'song-card';
+  card.innerHTML = `
+    <div class="lvl lvl-${song.level}">Niveau ${song.level}</div>
+    <div class="song-title"></div>
+    <div class="song-sub"></div>
+    <div class="song-meta">${handsLabel} · ${fmtTime(duration)} · ${song.notes.length} notes</div>
+    <div class="song-stars">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>`;
+  card.querySelector('.song-title')!.textContent = song.title;
+  card.querySelector('.song-sub')!.textContent = song.subtitle ?? '';
+  card.addEventListener('click', () => openGame(song));
+
+  if (removable) {
+    const del = document.createElement('span');
+    del.className = 'del';
+    del.title = 'Supprimer';
+    del.textContent = '✕';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!confirm(`Supprimer « ${song.title} » ?`)) return;
+      userSongs = userSongs.filter((s) => s.id !== song.id);
+      saveUserSongs(userSongs);
+      renderLibrary();
+    });
+    card.appendChild(del);
+  }
+  return card;
+}
+
+function renderLibrary() {
+  const b = $('builtin-list');
+  b.replaceChildren(...BUILTIN_SONGS.map((s) => songCard(s, false)));
+  const u = $('user-list');
+  u.replaceChildren(...userSongs.map((s) => songCard(s, true)));
+  $('user-empty').classList.toggle('hidden', userSongs.length > 0);
+}
+
+function addUserSong(song: Song) {
+  userSongs = [song, ...userSongs];
+  if (!saveUserSongs(userSongs)) toast("Le morceau est chargé mais n'a pas pu être sauvegardé (espace plein ?)");
+  renderLibrary();
+}
+
+function fmtTime(s: number) {
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+}
+
+function toast(msg: string) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout((t as any)._h);
+  (t as any)._h = setTimeout(() => t.classList.add('hidden'), 4000);
+}
+
+// ---------------- Import MIDI ----------------
+
+$<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const file = inp.files?.[0];
+  inp.value = '';
+  if (!file) return;
+  try {
+    const song = await importMidiFile(file);
+    addUserSong(song);
+    toast(`« ${song.title} » ajouté !`);
+  } catch (err) {
+    toast((err as Error).message || 'Fichier MIDI illisible.');
+  }
+});
+
+// ---------------- Conversion audio ----------------
+
+const dialog = $<HTMLDialogElement>('convert-dialog');
+let pendingAudio: File | null = null;
+let converting = false;
+
+$<HTMLInputElement>('audio-file').addEventListener('change', (e) => {
+  const inp = e.target as HTMLInputElement;
+  const file = inp.files?.[0];
+  inp.value = '';
+  if (!file) return;
+  pendingAudio = file;
+  $('convert-file').textContent = file.name;
+  $<HTMLInputElement>('convert-title').value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  $('convert-progress').classList.add('hidden');
+  $('convert-error').classList.add('hidden');
+  $<HTMLButtonElement>('convert-go').disabled = false;
+  dialog.showModal();
+});
+
+$('convert-cancel').addEventListener('click', () => {
+  if (!converting) dialog.close();
+});
+dialog.addEventListener('cancel', (e) => {
+  if (converting) e.preventDefault();
+});
+
+$('convert-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!pendingAudio || converting) return;
+  const title = $<HTMLInputElement>('convert-title').value.trim() || 'Mon morceau';
+  const diff = (document.querySelector('input[name="diff"]:checked') as HTMLInputElement).value as Difficulty;
+  converting = true;
+  $<HTMLButtonElement>('convert-go').disabled = true;
+  $<HTMLButtonElement>('convert-cancel').disabled = true;
+  $('convert-progress').classList.remove('hidden');
+  $('convert-error').classList.add('hidden');
+  try {
+    const { convertAudio } = await import('./convert');
+    const song = await convertAudio(pendingAudio, title, diff, (stage, pct) => {
+      $('convert-stage').textContent = `${stage} ${Math.round(pct * 100)}%`;
+      $('convert-fill').style.width = `${pct * 100}%`;
+    });
+    addUserSong(song);
+    dialog.close();
+    toast(`« ${song.title} » est prêt à être joué !`);
+  } catch (err) {
+    console.error(err);
+    const el = $('convert-error');
+    el.textContent = (err as Error).message || 'La conversion a échoué.';
+    el.classList.remove('hidden');
+    $<HTMLButtonElement>('convert-go').disabled = false;
+  } finally {
+    converting = false;
+    $<HTMLButtonElement>('convert-cancel').disabled = false;
+  }
+});
+
+// ---------------- Jeu ----------------
+
+function show(screen: 'library' | 'game') {
+  $('library').classList.toggle('active', screen === 'library');
+  $('game').classList.toggle('active', screen === 'game');
+}
+
+function openGame(song: Song) {
+  current = song;
+  // Si le morceau n'a qu'une main, on la sélectionne automatiquement
+  const hands = new Set(song.notes.map((n) => n.hand));
+  if (hands.size === 1) settings.hands = hands.has('L') ? 'L' : 'R';
+  else if (settings.hands !== 'both' && !hands.has(settings.hands)) settings.hands = 'both';
+  saveSettings(settings);
+  $('game-title').textContent = song.title;
+  syncControls();
+  show('game');
+  startGame();
+}
+
+function startGame() {
+  if (!current) return;
+  game?.destroy();
+  ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
+  $('overlay-start').classList.remove('hidden');
+  game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, onHud, onEnd);
+}
+
+function onHud(h: HudState) {
+  $('hud-score').textContent = h.score.toLocaleString('fr-FR');
+  $('hud-combo').textContent = String(h.combo);
+  $('hud-acc').textContent = `${Math.round(h.accuracy * 100)}%`;
+  $('progress-fill').style.width = `${h.progress * 100}%`;
+  if (h.started) $('overlay-start').classList.add('hidden');
+  $('overlay-pause').classList.toggle('hidden', !h.paused);
+  $('waiting-tip').classList.toggle('hidden', !h.waiting);
+}
+
+function onEnd(r: GameResult) {
+  if (!current) return;
+  saveBest(bestKey(current), { stars: r.stars, score: r.score, accuracy: r.accuracy });
+  $('end-stars').innerHTML = '★'.repeat(r.stars) + `<span>${'★'.repeat(3 - r.stars)}</span>`;
+  $('end-title').textContent =
+    r.stars === 3 ? 'Parfait, bravo !' : r.stars === 2 ? 'Très bien !' : r.stars === 1 ? 'Bien joué !' : 'Continue, tu progresses !';
+  $('end-stats').innerHTML = `
+    <div><b>${r.score.toLocaleString('fr-FR')}</b><span>Score</span></div>
+    <div><b>${Math.round(r.accuracy * 100)}%</b><span>Précision</span></div>
+    <div><b>${r.perfect}</b><span>Parfaits</span></div>
+    <div><b>${r.good}</b><span>Bien</span></div>
+    <div><b>${r.missed}</b><span>Ratées</span></div>
+    <div><b>${r.wrong}</b><span>Fausses notes</span></div>
+    <div><b>${r.maxCombo}</b><span>Meilleur combo</span></div>`;
+  $('overlay-end').classList.remove('hidden');
+  $('waiting-tip').classList.add('hidden');
+}
+
+// ---------------- Réglages ----------------
+
+function syncControls() {
+  const hands = new Set(current?.notes.map((n) => n.hand) ?? []);
+  document.querySelectorAll<HTMLButtonElement>('#hands-seg button').forEach((b) => {
+    const h = b.dataset.hands;
+    b.classList.toggle('on', h === settings.hands);
+    b.disabled = h === 'both' ? hands.size < 2 : !hands.has(h as 'L' | 'R');
+  });
+  $<HTMLInputElement>('opt-wait').checked = settings.wait;
+  $<HTMLInputElement>('opt-labels').checked = settings.labels;
+  $<HTMLInputElement>('opt-accomp').checked = settings.accompaniment;
+  $<HTMLInputElement>('opt-mysound').checked = settings.mySound;
+  $<HTMLInputElement>('opt-speed').value = String(settings.speed);
+  $('speed-val').textContent = `${Math.round(settings.speed * 100)}%`;
+}
+
+function updateSettings(patch: Partial<Settings>, restart = false) {
+  settings = { ...settings, ...patch };
+  saveSettings(settings);
+  syncControls();
+  if (restart) startGame();
+  else game?.updateSettings({ ...settings });
+}
+
+document.querySelectorAll<HTMLButtonElement>('#hands-seg button').forEach((b) =>
+  b.addEventListener('click', () => updateSettings({ hands: b.dataset.hands as Settings['hands'] }, true)),
+);
+$<HTMLInputElement>('opt-wait').addEventListener('change', (e) => updateSettings({ wait: (e.target as HTMLInputElement).checked }, true));
+$<HTMLInputElement>('opt-labels').addEventListener('change', (e) => updateSettings({ labels: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>('opt-accomp').addEventListener('change', (e) => updateSettings({ accompaniment: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
+  synth.unlock();
+  updateSettings({ mySound: (e.target as HTMLInputElement).checked });
+});
+$<HTMLInputElement>('opt-speed').addEventListener('input', (e) => updateSettings({ speed: Number((e.target as HTMLInputElement).value) }));
+
+// Ne pas laisser les contrôles garder le focus (sinon Espace les déclenche)
+document.querySelectorAll<HTMLElement>('.controls input, .controls button').forEach((el) =>
+  el.addEventListener('mouseup', () => el.blur()),
+);
+
+$('start-btn').addEventListener('click', () => game?.start());
+$('restart').addEventListener('click', () => startGame());
+$('end-retry').addEventListener('click', () => startGame());
+const back = () => {
+  game?.destroy();
+  game = null;
+  show('library');
+  renderLibrary();
+};
+$('back').addEventListener('click', back);
+$('end-back').addEventListener('click', back);
+
+window.addEventListener('keydown', (e) => {
+  if (!$('game').classList.contains('active')) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if ($('overlay-start').classList.contains('hidden')) game?.togglePause();
+    else game?.start();
+  }
+  if (e.code === 'Escape') back();
+});
+
+renderLibrary();
