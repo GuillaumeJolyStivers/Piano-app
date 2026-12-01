@@ -13,6 +13,9 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   mini-carte des 88 touches qui montre où se trouve la zone jouée.
 - **Repérage avant de jouer** : trouver la note la plus grave puis la plus aiguë du morceau,
   avec des indications « plus à gauche / plus à droite ».
+- **Sonorités** : piano à queue (vrais enregistrements), piano électrique, synthé lead,
+  synthé nappe, synthé rétro 8-bit et orgue, pour l'accompagnement et, si on le souhaite,
+  pour les notes jouées (en baissant le volume du piano).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
 - **Chansons de départ** du niveau 1 au niveau 4.
 - **Import de fichiers MIDI** (séparation automatique des deux mains).
@@ -38,3 +41,8 @@ npm run dev
 - [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
 - [ ] Étape 2 : app Mac (Tauri) avec MIDI natif et conversion de qualité supérieure
   (séparation des instruments avec Demucs avant la transcription)
+
+## Crédits
+
+- Échantillons de piano : paquet npm [`tonejs-instrument-piano-mp3`](https://www.npmjs.com/package/tonejs-instrument-piano-mp3) (licence MIT).
+- Transcription audio → notes : [Basic Pitch](https://github.com/spotify/basic-pitch-ts) de Spotify (licence Apache 2.0).

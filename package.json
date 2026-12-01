@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "predev": "node scripts/copy-model.mjs",
+    "predev": "node scripts/copy-assets.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/copy-model.mjs",
+    "prebuild": "node scripts/copy-assets.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
-    "@tonejs/midi": "^2.0.28"
+    "@tonejs/midi": "^2.0.28",
+    "tonejs-instrument-piano-mp3": "^1.1.2"
   },
   "private": true,
   "type": "module"

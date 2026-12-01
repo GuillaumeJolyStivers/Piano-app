@@ -1,16 +1,59 @@
-/** Petit synthé "piano" en Web Audio, pour l'accompagnement et l'écoute. */
+/**
+ * Moteur de son de l'app : piano à queue échantillonné + sonorités de synthétiseur.
+ * Sert à l'accompagnement (main non travaillée) et, si activé, au son des touches jouées.
+ */
+
+export type SoundId = 'grand' | 'epiano' | 'lead' | 'pad' | 'retro' | 'organ';
+
+export const SOUNDS: { id: SoundId; label: string }[] = [
+  { id: 'grand', label: 'Piano à queue' },
+  { id: 'epiano', label: 'Piano électrique' },
+  { id: 'lead', label: 'Synthé lead' },
+  { id: 'pad', label: 'Synthé nappe' },
+  { id: 'retro', label: 'Synthé rétro 8-bit' },
+  { id: 'organ', label: 'Orgue' },
+];
+
+export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
+
+interface Voice {
+  /** Relâche la note (pédale levée / touche relâchée) à l'instant t */
+  release: (t: number) => void;
+}
+
+const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+
+// Échantillons : une note sur trois, de Do1 à Do8 (voir scripts/copy-assets.mjs)
+const SAMPLE_NAMES = ['C', 'Ds', 'Fs', 'A'];
+const SAMPLE_OFFSETS = [0, 3, 6, 9];
+
 export class Synth {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private held = new Map<number, { g: GainNode; stop: (t: number) => void }>();
+  private reverbSend: GainNode | null = null;
+  private voices = new Map<number, Voice>();
+  private sound: SoundId = 'grand';
+  private samples = new Map<number, { buf: AudioBuffer; offset: number }>();
+  private loadPromise: Promise<void> | null = null;
+  loadState: LoadState = 'idle';
+  onLoadState: (s: LoadState, pct: number) => void = () => {};
 
   private ensure(): AudioContext {
     if (!this.ctx) {
-      this.ctx = new AudioContext();
-      const comp = this.ctx.createDynamicsCompressor();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = 0.5;
-      this.master.connect(comp).connect(this.ctx.destination);
+      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.ctx = ctx;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.ratio.value = 3;
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.8;
+      this.master.connect(comp).connect(ctx.destination);
+      // réverbération légère (salle) générée, sans fichier
+      const conv = ctx.createConvolver();
+      conv.buffer = makeImpulse(ctx, 2.2, 2.8);
+      this.reverbSend = ctx.createGain();
+      this.reverbSend.gain.value = 0.22;
+      this.reverbSend.connect(conv).connect(this.master);
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
@@ -19,66 +62,353 @@ export class Synth {
   /** À appeler suite à un geste utilisateur (exigence des navigateurs). */
   unlock() {
     this.ensure();
+    if (this.sound === 'grand') void this.loadSamples();
+  }
+
+  setSound(id: SoundId) {
+    this.allOff();
+    this.sound = id;
+    if (id === 'grand' && this.ctx) void this.loadSamples();
+  }
+
+  getSound() {
+    return this.sound;
+  }
+
+  /** Charge les échantillons du piano à queue (≈ 5,6 Mo, une seule fois). */
+  loadSamples(): Promise<void> {
+    if (this.loadPromise) return this.loadPromise;
+    const ctx = this.ensure();
+    this.loadState = 'loading';
+    this.onLoadState('loading', 0);
+    const list: { midi: number; file: string }[] = [];
+    for (let o = 1; o <= 7; o++) {
+      SAMPLE_NAMES.forEach((n, i) => list.push({ midi: (o + 1) * 12 + SAMPLE_OFFSETS[i], file: `${n}${o}` }));
+    }
+    list.push({ midi: 108, file: 'C8' });
+    let done = 0;
+    this.loadPromise = Promise.all(
+      list.map(async ({ midi, file }) => {
+        const url = new URL(`samples/piano/${file}.mp3`, document.baseURI).href;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+        this.samples.set(midi, { buf, offset: findOnset(buf) });
+        done++;
+        this.onLoadState('loading', done / list.length);
+      }),
+    ).then(
+      () => {
+        this.loadState = 'ready';
+        this.onLoadState('ready', 1);
+      },
+      (e) => {
+        console.error('Chargement du piano', e);
+        this.loadState = 'error';
+        this.loadPromise = null;
+        this.onLoadState('error', 0);
+      },
+    );
+    return this.loadPromise;
   }
 
   noteOn(midi: number, velocity = 90, duration?: number) {
     const ctx = this.ensure();
     this.noteOff(midi);
     const now = ctx.currentTime;
-    const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const amp = 0.12 + (velocity / 127) * 0.2;
+    const v = Math.max(0.05, Math.min(1, velocity / 127));
+    let voice: Voice;
+    switch (this.sound) {
+      case 'grand':
+        voice = this.samples.size ? this.grand(ctx, midi, v, now) : this.softPiano(ctx, midi, v, now);
+        break;
+      case 'epiano': voice = this.epiano(ctx, midi, v, now); break;
+      case 'lead': voice = this.lead(ctx, midi, v, now); break;
+      case 'pad': voice = this.pad(ctx, midi, v, now); break;
+      case 'retro': voice = this.retro(ctx, midi, v, now); break;
+      case 'organ': voice = this.organ(ctx, midi, v, now); break;
+    }
+    this.voices.set(midi, voice);
+    if (duration !== undefined) {
+      const end = now + Math.max(0.08, duration);
+      voice.release(end);
+      // on oublie la voix une fois finie (sans couper une note rejouée entre-temps)
+      setTimeout(() => {
+        if (this.voices.get(midi) === voice) this.voices.delete(midi);
+      }, (end - now) * 1000 + 50);
+    }
+  }
 
+  noteOff(midi: number) {
+    const v = this.voices.get(midi);
+    if (!v || !this.ctx) return;
+    v.release(this.ctx.currentTime);
+    this.voices.delete(midi);
+  }
+
+  allOff() {
+    for (const m of [...this.voices.keys()]) this.noteOff(m);
+  }
+
+  /** Petit arpège pour écouter la sonorité choisie. */
+  preview() {
+    this.ensure();
+    const play = () => [60, 64, 67, 72].forEach((m, i) => setTimeout(() => this.noteOn(m, 85, 0.5), i * 180));
+    if (this.sound === 'grand' && this.loadState !== 'ready') void this.loadSamples().then(play);
+    else play();
+  }
+
+  // ---------- Branchements communs ----------
+
+  /** Sortie d'une voix : gain d'enveloppe → sortie sèche + envoi de réverbération */
+  private out(ctx: AudioContext, reverb: number): GainNode {
     const g = ctx.createGain();
+    g.connect(this.master!);
+    if (reverb > 0) {
+      const s = ctx.createGain();
+      s.gain.value = reverb;
+      g.connect(s).connect(this.reverbSend!);
+    }
+    return g;
+  }
+
+  private stopAll(nodes: (AudioScheduledSourceNode)[], t: number) {
+    for (const n of nodes) {
+      try { n.stop(t); } catch { /* déjà arrêté */ }
+    }
+  }
+
+  // ---------- Sonorités ----------
+
+  private grand(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    // échantillon le plus proche, transposé
+    let best = 60;
+    let dBest = 999;
+    for (const m of this.samples.keys()) {
+      const d = Math.abs(m - midi);
+      if (d < dBest) { dBest = d; best = m; }
+    }
+    const s = this.samples.get(best)!;
+    const src = ctx.createBufferSource();
+    src.buffer = s.buf;
+    src.playbackRate.value = Math.pow(2, (midi - best) / 12);
+    // nuance : jouer doucement donne un son plus feutré
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 1800 + Math.pow(v, 1.5) * 16000;
+    const g = this.out(ctx, 0.9);
+    const amp = Math.pow(v, 1.4) * 1.1;
+    g.gain.setValueAtTime(amp, now);
+    src.connect(tone).connect(g);
+    src.start(now, s.offset);
+    src.stop(now + s.buf.duration);
+    return {
+      release: (t) => {
+        // étouffoir : extinction rapide mais naturelle
+        g.gain.setValueAtTime(amp, Math.max(now, t));
+        g.gain.setTargetAtTime(0, Math.max(now, t), 0.09);
+        this.stopAll([src], Math.max(now, t) + 1);
+      },
+    };
+  }
+
+  /** Piano synthétique, utilisé pendant le chargement des échantillons. */
+  private softPiano(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const amp = 0.12 + v * 0.22;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(12000, freq * 8), now);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 2), now + 1.2);
+    filter.frequency.setValueAtTime(Math.min(12000, f * 8), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(400, f * 2), now + 1.2);
+    const g = this.out(ctx, 0.5);
     g.gain.setValueAtTime(0, now);
     g.gain.linearRampToValueAtTime(amp, now + 0.005);
     g.gain.exponentialRampToValueAtTime(amp * 0.35, now + 0.4);
     g.gain.exponentialRampToValueAtTime(0.0008, now + 3.5);
-    filter.connect(g).connect(this.master!);
-
-    const oscs = [
-      { type: 'triangle' as OscillatorType, mult: 1, gain: 1 },
-      { type: 'sine' as OscillatorType, mult: 2, gain: 0.35 },
-      { type: 'sine' as OscillatorType, mult: 3, gain: 0.12 },
-    ].map(({ type, mult, gain }) => {
+    filter.connect(g);
+    const oscs = ([['triangle', 1, 1], ['sine', 2, 0.35], ['sine', 3, 0.12]] as const).map(([type, mult, gain]) => {
       const o = ctx.createOscillator();
       const og = ctx.createGain();
       o.type = type;
-      o.frequency.value = freq * mult;
+      o.frequency.value = f * mult;
       og.gain.value = gain;
       o.connect(og).connect(filter);
       o.start(now);
       o.stop(now + 3.6);
       return o;
     });
+    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.08) };
+  }
 
-    const stop = (t: number) => {
-      g.gain.cancelScheduledValues(t);
-      g.gain.setValueAtTime(Math.max(0.0008, g.gain.value), t);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.25);
-      oscs.forEach((o) => { try { o.stop(t + 0.3); } catch { /* déjà arrêté */ } });
-    };
-    this.held.set(midi, { g, stop });
-    if (duration !== undefined) {
-      const end = now + Math.max(0.1, duration);
-      setTimeout(() => {
-        const h = this.held.get(midi);
-        if (h && h.g === g) { h.stop(ctx.currentTime); this.held.delete(midi); }
-      }, (end - now) * 1000);
+  /** Piano électrique type « Rhodes » : synthèse FM, son rond et cloché. */
+  private epiano(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.6);
+    const amp = 0.1 + v * 0.25;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.004);
+    g.gain.exponentialRampToValueAtTime(amp * 0.4, now + 1.2);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 5);
+    const nodes: OscillatorNode[] = [];
+    // corps (rapport 1:1) + tintement (rapport 14:1, très court)
+    for (const [ratio, index, decay, level] of [[1, 1.6, 1.5, 1], [14, 3.5, 0.15, 0.25]] as const) {
+      const car = ctx.createOscillator();
+      const mod = ctx.createOscillator();
+      const modGain = ctx.createGain();
+      const lvl = ctx.createGain();
+      car.frequency.value = f;
+      mod.frequency.value = f * ratio;
+      modGain.gain.setValueAtTime(f * index * (0.4 + v), now);
+      modGain.gain.exponentialRampToValueAtTime(f * 0.05 + 1, now + decay);
+      lvl.gain.value = level;
+      mod.connect(modGain).connect(car.frequency);
+      car.connect(lvl).connect(g);
+      car.start(now);
+      mod.start(now);
+      car.stop(now + 5.2);
+      mod.stop(now + 5.2);
+      nodes.push(car, mod);
     }
+    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.12) };
   }
 
-  noteOff(midi: number) {
-    const h = this.held.get(midi);
-    if (!h || !this.ctx) return;
-    h.stop(this.ctx.currentTime);
-    this.held.delete(midi);
+  /** Synthé lead : deux dents de scie désaccordées et un filtre qui s'ouvre. */
+  private lead(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 6;
+    filter.frequency.setValueAtTime(f * 1.5, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(16000, f * (6 + v * 10)), now + 0.04);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(12000, f * 4), now + 0.5);
+    const g = this.out(ctx, 0.35);
+    const amp = 0.06 + v * 0.1;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.01);
+    g.gain.setTargetAtTime(amp * 0.75, now + 0.05, 0.2);
+    filter.connect(g);
+    const oscs = [-7, 7].map((cents) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = cents;
+      o.connect(filter);
+      o.start(now);
+      return o;
+    });
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'square';
+    sub.frequency.value = f / 2;
+    subG.gain.value = 0.35;
+    sub.connect(subG).connect(filter);
+    sub.start(now);
+    oscs.push(sub);
+    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.08) };
   }
 
-  allOff() {
-    for (const m of [...this.held.keys()]) this.noteOff(m);
+  /** Nappe : attaque lente, son large et doux qui tient tant que la touche est enfoncée. */
+  private pad(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(9000, f * 3 + 600);
+    filter.Q.value = 1;
+    const g = this.out(ctx, 1.2);
+    const amp = 0.05 + v * 0.06;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.35);
+    filter.connect(g);
+    const lfo = ctx.createOscillator();
+    const lfoG = ctx.createGain();
+    lfo.frequency.value = 0.3;
+    lfoG.gain.value = f * 0.6;
+    lfo.connect(lfoG).connect(filter.frequency);
+    lfo.start(now);
+    const oscs: OscillatorNode[] = [lfo];
+    for (const cents of [-12, -4, 5, 13]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = cents;
+      o.connect(filter);
+      o.start(now);
+      oscs.push(o);
+    }
+    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.45) };
   }
+
+  /** Rétro 8-bit : onde carrée façon console de jeux. */
+  private retro(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.15);
+    const amp = 0.12 + v * 0.16;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(amp * 0.6, now + 0.02, 0.15);
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(now);
+    // petit vibrato après l'attaque
+    const lfo = ctx.createOscillator();
+    const lfoG = ctx.createGain();
+    lfo.frequency.value = 6;
+    lfoG.gain.setValueAtTime(0, now);
+    lfoG.gain.linearRampToValueAtTime(f * 0.01, now + 0.4);
+    lfo.connect(lfoG).connect(o.frequency);
+    lfo.start(now);
+    return { release: (t) => this.releaseEnv(g, [o, lfo], now, t, 0.03) };
+  }
+
+  /** Orgue : tirasses 16', 8', 4' et 2 2/3', son tenu. */
+  private organ(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.8);
+    const amp = 0.06 + v * 0.04;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.02);
+    const oscs: OscillatorNode[] = [];
+    for (const [mult, lvl] of [[0.5, 0.6], [1, 1], [2, 0.5], [3, 0.3], [4, 0.2]] as const) {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f * mult;
+      og.gain.value = lvl;
+      o.connect(og).connect(g);
+      o.start(now);
+      oscs.push(o);
+    }
+    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.05) };
+  }
+
+  private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {
+    const at = Math.max(start + 0.01, t);
+    g.gain.cancelScheduledValues(at);
+    g.gain.setTargetAtTime(0, at, tau);
+    this.stopAll(nodes, at + tau * 8);
+  }
+}
+
+/** Début réel du son dans l'échantillon (les MP3 commencent par un court silence). */
+function findOnset(buf: AudioBuffer): number {
+  const d = buf.getChannelData(0);
+  const lim = Math.min(d.length, Math.floor(buf.sampleRate * 0.2));
+  for (let i = 0; i < lim; i++) {
+    if (Math.abs(d[i]) > 0.01) return Math.max(0, i / buf.sampleRate - 0.002);
+  }
+  return 0;
+}
+
+/** Réponse impulsionnelle synthétique : bruit qui décroît (réverbération de salle). */
+function makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+  const len = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < len; i++) d[i] = rnd() * Math.pow(1 - i / len, decay);
+  }
+  return buf;
 }

@@ -41,7 +41,12 @@
         <details class="help">
           <summary>Pas de piano sous la main ?</summary>
           <p>Tu peux tester avec le clavier de l'ordinateur : la rangée <kbd>Q</kbd>/<kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd>… joue Do Ré Mi Fa…
-            (la rangée du dessus pour les dièses), <kbd>W</kbd>/<kbd>Z</kbd> et <kbd>X</kbd> changent d'octave. Active « Son de l'app » pendant le jeu pour entendre les notes.</p>
+            (la rangée du dessus pour les dièses), <kbd>W</kbd>/<kbd>Z</kbd> et <kbd>X</kbd> changent d'octave. Active « Son de l'app pour mes notes » pendant le jeu pour entendre les notes.</p>
+        </details>
+        <details class="help">
+          <summary>Jouer avec les sons de l'app (piano à queue, synthés…)</summary>
+          <p>Choisis un son dans la liste « Son » pendant le jeu, puis coche « Son de l'app pour mes notes ».
+            Baisse le volume du piano à zéro pour n'entendre que le son de l'app, dans les haut-parleurs du Mac ou dans un casque branché au Mac.</p>
         </details>
       </main>
     </section>
@@ -71,7 +76,8 @@
         <label class="speed">Vitesse <input type="range" id="opt-speed" min="0.25" max="1.5" step="0.05" /> <span id="speed-val"></span></label>
         <label class="toggle"><input type="checkbox" id="opt-labels" /> Noms des notes</label>
         <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
-        <label class="toggle"><input type="checkbox" id="opt-mysound" /> Son de l'app</label>
+        <label class="sound">Son <select id="opt-sound"></select> <span id="sound-state" class="muted"></span></label>
+        <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
         <label class="toggle"><input type="checkbox" id="opt-full" /> Clavier 88 touches</label>
         <label class="toggle"><input type="checkbox" id="opt-locate" /> Repérage avant de jouer</label>
         <button id="restart" class="btn small">↺ Recommencer</button>

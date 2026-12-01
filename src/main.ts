@@ -4,7 +4,7 @@ import { InputManager } from './input';
 import { importMidiFile } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
-import { Synth } from './synth';
+import { SOUNDS, Synth, type SoundId } from './synth';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -13,6 +13,13 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const input = new InputManager();
 const synth = new Synth();
 let settings: Settings = loadSettings();
+if (!SOUNDS.some((s) => s.id === settings.sound)) settings.sound = 'grand';
+synth.setSound(settings.sound);
+synth.onLoadState = (state, pct) => {
+  const el = $('sound-state');
+  el.textContent =
+    state === 'loading' ? `chargement ${Math.round(pct * 100)} %` : state === 'error' ? 'échec du chargement' : '';
+};
 let userSongs: Song[] = loadUserSongs();
 let game: Game | null = null;
 let current: Song | null = null;
@@ -264,6 +271,7 @@ function syncControls() {
   $<HTMLInputElement>('opt-labels').checked = settings.labels;
   $<HTMLInputElement>('opt-accomp').checked = settings.accompaniment;
   $<HTMLInputElement>('opt-mysound').checked = settings.mySound;
+  $<HTMLSelectElement>('opt-sound').value = settings.sound;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
@@ -288,6 +296,17 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
   synth.unlock();
   updateSettings({ mySound: (e.target as HTMLInputElement).checked });
 });
+{
+  const sel = $<HTMLSelectElement>('opt-sound');
+  sel.innerHTML = SOUNDS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
+  sel.addEventListener('change', () => {
+    const id = sel.value as SoundId;
+    updateSettings({ sound: id });
+    synth.setSound(id);
+    synth.preview();
+    sel.blur();
+  });
+}
 $<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
   updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
 );

@@ -1,3 +1,5 @@
+import type { SoundId } from './synth';
+
 export type Hand = 'L' | 'R';
 
 export interface Note {
@@ -33,6 +35,7 @@ export interface Settings {
   accompaniment: boolean; // l'app joue la main qui n'est pas travaillée
   keyboard: 'fit' | 'full'; // clavier ajusté au morceau, ou les 88 touches
   locate: boolean; // repérage des touches extrêmes avant de jouer
+  sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,4 +47,5 @@ export const DEFAULT_SETTINGS: Settings = {
   accompaniment: true,
   keyboard: 'fit',
   locate: true,
+  sound: 'grand',
 };

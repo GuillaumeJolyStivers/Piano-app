@@ -196,3 +196,10 @@ dialog .actions { justify-content: flex-end; margin-top: 16px; }
 .locate-hint { min-height: 1.5em; margin: 6px 0 8px; font-weight: 600; }
 .locate-hint.bad { color: var(--bad); }
 .locate-hint.ok { color: var(--ok); }
+
+.sound { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.sound select {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+}
+#sound-state { font-size: 12px; min-width: 0; }
