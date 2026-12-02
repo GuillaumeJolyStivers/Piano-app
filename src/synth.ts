@@ -46,7 +46,7 @@ type PluckId = keyof typeof PLUCK;
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 
 /** Nombre maximal de notes qui sonnent en même temps (comme un piano numérique) */
-const MAX_VOICES = 40;
+const MAX_VOICES = 48;
 
 interface Voice {
   /** Relâche la note (pédale levée / touche relâchée) à l'instant t */
@@ -105,7 +105,7 @@ export class Synth {
    * est plafonné : au-delà, la plus ancienne s'éteint en douceur. Sans cette limite, un morceau
    * très dense (accompagnement d'orchestre) sature le moteur audio et le son se coupe.
    */
-  private active: { voice: Voice; until: number }[] = [];
+  private active: { voice: Voice; until: number; end: number }[] = [];
   private sendBuses = new Map<number, GainNode>();
   /** Voix « légère » en cours de création (accompagnement) : pas de traitement individuel coûteux */
   private light = false;
@@ -128,7 +128,23 @@ export class Synth {
       comp.ratio.value = 3;
       this.master = ctx.createGain();
       this.master.gain.value = 0.8;
-      this.master.connect(comp).connect(ctx.destination);
+      // limiteur : quand beaucoup de notes sonnent ensemble, le volume total dépasse le maximum et
+      // le son sature (grésillements). On le ramène sous le plafond…
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.12;
+      // … et une saturation douce rattrape les pointes restantes au lieu de les couper net
+      const soft = ctx.createWaveShaper();
+      const curve = new Float32Array(2049);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i / (curve.length - 1)) * 2 - 1;
+        curve[i] = Math.abs(x) < 0.7 ? x : Math.sign(x) * (0.7 + 0.3 * Math.tanh((Math.abs(x) - 0.7) / 0.3));
+      }
+      soft.curve = curve;
+      this.master.connect(comp).connect(limiter).connect(soft).connect(ctx.destination);
       // réverbération légère (salle) générée, sans fichier
       const conv = ctx.createConvolver();
       conv.buffer = makeImpulse(ctx, 2.2, 2.8);
@@ -220,7 +236,10 @@ export class Synth {
     // polyphonie : on oublie les voix éteintes, puis on libère de la place si besoin
     this.active = this.active.filter((a) => a.until > now);
     while (this.active.length >= MAX_VOICES) {
-      const old = this.active.shift()!;
+      // d'abord une note déjà relâchée (qui s'éteint), sinon la plus ancienne
+      let i = this.active.findIndex((a) => a.end <= now);
+      if (i < 0) i = 0;
+      const [old] = this.active.splice(i, 1);
       old.voice.release(now, true);
     }
     this.light = !!opts.light;
@@ -229,7 +248,7 @@ export class Synth {
       const voice = this.drum(ctx, midi, v, now);
       this.light = false;
       // les frappes courtes libèrent vite leur place (les cymbales résonnent plus longtemps)
-      this.active.push({ voice, until: now + ([46, 49, 51, 52, 53, 55, 57, 59].includes(midi) ? 1.5 : 0.4) });
+      this.active.push({ voice, until: now + ([46, 49, 51, 52, 53, 55, 57, 59].includes(midi) ? 1.5 : 0.4), end: now });
       return;
     }
     if (sound === 'grand' && !this.samples.size) void this.loadSamples();
@@ -264,7 +283,8 @@ export class Synth {
     this.light = false;
     this.voices.set(key, voice);
     // durée de vie maximale de la voix (relâchement compris), pour le décompte de la polyphonie
-    const entry = { voice, until: now + (duration !== undefined ? Math.max(0.08, duration) + 1 : 30) };
+    const end = duration !== undefined ? now + Math.max(0.08, duration) : Infinity;
+    const entry = { voice, until: (duration !== undefined ? end : now + 30) + 1, end };
     this.active.push(entry);
     if (duration !== undefined) {
       const end = now + Math.max(0.08, duration);
@@ -281,7 +301,10 @@ export class Synth {
     if (!v || !this.ctx) return;
     v.release(this.ctx.currentTime);
     const a = this.active.find((x) => x.voice === v);
-    if (a) a.until = Math.min(a.until, this.ctx.currentTime + 1);
+    if (a) {
+      a.until = Math.min(a.until, this.ctx.currentTime + 1);
+      a.end = Math.min(a.end, this.ctx.currentTime);
+    }
     this.voices.delete(midi);
   }
 
@@ -532,14 +555,18 @@ export class Synth {
     g.gain.setValueAtTime(0, now);
     g.gain.linearRampToValueAtTime(amp, now + 0.35);
     filter.connect(g);
-    const lfo = ctx.createOscillator();
-    const lfoG = ctx.createGain();
-    lfo.frequency.value = 0.3;
-    lfoG.gain.value = f * 0.6;
-    lfo.connect(lfoG).connect(filter.frequency);
-    lfo.start(now);
-    const oscs: OscillatorNode[] = [lfo];
-    for (const cents of [-12, -4, 5, 13]) {
+    const oscs: OscillatorNode[] = [];
+    // voix légère (accompagnement) : pas de filtre qui ondule, deux oscillateurs au lieu de quatre
+    if (!this.light) {
+      const lfo = ctx.createOscillator();
+      const lfoG = ctx.createGain();
+      lfo.frequency.value = 0.3;
+      lfoG.gain.value = f * 0.6;
+      lfo.connect(lfoG).connect(filter.frequency);
+      lfo.start(now);
+      oscs.push(lfo);
+    }
+    for (const cents of this.light ? [-8, 9] : [-12, -4, 5, 13]) {
       const o = ctx.createOscillator();
       o.type = 'sawtooth';
       o.frequency.value = f;
@@ -727,14 +754,18 @@ export class Synth {
     vibG.gain.setValueAtTime(0, now);
     vibG.gain.linearRampToValueAtTime(f * 0.004, now + 0.5); // le vibrato arrive après l'attaque
     vib.connect(vibG);
-    vib.start(now);
-    const nodes: OscillatorNode[] = [vib];
-    for (const cents of [-7, 0, 6]) {
+    // voix légère (accompagnement) : sans vibrato (calcul coûteux), deux oscillateurs au lieu de trois
+    const nodes: OscillatorNode[] = [];
+    if (!this.light) {
+      vib.start(now);
+      nodes.push(vib);
+    }
+    for (const cents of this.light ? [-7, 6] : [-7, 0, 6]) {
       const o = ctx.createOscillator();
       o.type = 'sawtooth';
       o.frequency.value = f;
       o.detune.value = cents;
-      vibG.connect(o.frequency);
+      if (!this.light) vibG.connect(o.frequency);
       o.connect(filter);
       o.start(now);
       nodes.push(o);
@@ -757,23 +788,19 @@ export class Synth {
     vib.connect(vibG);
     vib.start(now);
     const nodes: AudioScheduledSourceNode[] = [vib];
-    for (const [mult, lvl] of [[1, 1], [2, 0.18], [3, 0.05]] as const) {
+    const light = this.light;
+    for (const [mult, lvl] of light ? ([[1, 1], [2, 0.18]] as const) : ([[1, 1], [2, 0.18], [3, 0.05]] as const)) {
       const o = ctx.createOscillator();
       const og = ctx.createGain();
       o.frequency.value = f * mult;
       og.gain.value = lvl;
-      vibG.connect(o.frequency);
+      if (!light) vibG.connect(o.frequency);
       o.connect(og).connect(g);
       o.start(now);
       nodes.push(o);
     }
     // souffle : bruit filtré autour de la note, plus présent à l'attaque
-    const noise = ctx.createBufferSource();
-    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const d = nb.getChannelData(0);
-    let seed = 99;
-    for (let i = 0; i < d.length; i++) d[i] = ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
-    noise.buffer = nb;
+    const noise = this.noise(ctx, now, 600);
     noise.loop = true;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
@@ -783,7 +810,6 @@ export class Synth {
     ng.gain.setValueAtTime(0.35, now);
     ng.gain.exponentialRampToValueAtTime(0.06, now + 0.25);
     noise.connect(bp).connect(ng).connect(g);
-    noise.start(now);
     nodes.push(noise);
     return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.08) };
   }
