@@ -567,6 +567,42 @@ export class Game {
       ctx.globalAlpha = 1;
     }
 
+    // noms des accords (accompagnement) : à droite, au moment où l'accord commence
+    if (this.song.chords?.length) {
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      let current: string | null = null;
+      for (const c of this.song.chords) {
+        if (c.time <= this.t + 1e-3) current = c.name;
+        const y = hitY - (c.time - this.t) * pps;
+        if (y < 8 || y > hitY - 4) continue;
+        ctx.strokeStyle = 'rgba(255,211,77,0.25)';
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y) + 0.5);
+        ctx.lineTo(W, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const w = ctx.measureText(c.name).width + 14;
+        ctx.fillStyle = 'rgba(21,26,51,0.9)';
+        roundRect(ctx, 10, y - 11, w, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = '#ffd34d';
+        ctx.fillText(c.name, 17, y + 0.5);
+      }
+      // accord en cours, en grand au-dessus de la ligne
+      if (current) {
+        ctx.font = '800 22px system-ui, sans-serif';
+        const w = ctx.measureText(current).width + 20;
+        ctx.fillStyle = 'rgba(21,26,51,0.92)';
+        roundRect(ctx, 10, hitY - 44, w, 34, 10);
+        ctx.fill();
+        ctx.fillStyle = '#ffd34d';
+        ctx.fillText(current, 20, hitY - 27);
+      }
+    }
+
     // ligne de frappe
     const waiting = this.frozenAt !== null;
     const pulse = waiting ? 0.5 + 0.5 * Math.sin(now / 160) : 0;

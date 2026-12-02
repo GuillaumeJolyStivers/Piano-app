@@ -363,6 +363,7 @@ export class Editor {
       beatsPerBar: this.beatsPerBar,
       notes,
       ...(this.source?.backing?.length ? { backing: this.source.backing } : {}),
+      ...(this.source?.chords?.length ? { chords: this.source.chords } : {}),
       source: keepId ? this.source!.source : 'edit',
       createdAt: this.source?.createdAt ?? Date.now(),
     };

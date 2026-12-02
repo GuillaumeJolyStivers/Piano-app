@@ -23,9 +23,12 @@ export interface Key {
   confidence: number; // 0..1
 }
 
+export type ChordQuality = 'maj' | 'min' | '7' | 'm7' | 'maj7' | '5';
+
 export interface Chord {
   root: number;
   minor: boolean;
+  quality?: ChordQuality;
   start: number; // secondes
   end: number;
 }
@@ -61,7 +64,9 @@ export interface Arrangement {
 }
 
 export const keyName = (k: Key, shift = 0) => `${FR[(k.tonic + shift + 120) % 12]} ${k.minor ? 'mineur' : 'majeur'}`;
-export const chordName = (c: { root: number; minor: boolean }) => `${FR[c.root]}${c.minor ? 'm' : ''}`;
+const QUALITY_SUFFIX: Record<string, string> = { maj: '', min: 'm', '7': '7', m7: 'm7', maj7: 'maj7', '5': '5' };
+export const chordName = (c: { root: number; minor: boolean; quality?: string }) =>
+  `${FR[(c.root + 120) % 12]}${c.quality ? QUALITY_SUFFIX[c.quality] ?? '' : c.minor ? 'm' : ''}`;
 
 // ---------------------------------------------------------------------------
 // 1. Notes brutes
@@ -221,12 +226,30 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
 // 4. Accords
 // ---------------------------------------------------------------------------
 
+/**
+ * Réglages de la détection d'accords, choisis en comparant aux accords de vrais morceaux (MIDI) :
+ * la basse pèse fort (en pop, elle joue presque toujours la fondamentale), les accords de septième
+ * et sans tierce sont reconnus, mais un accord simple est préféré à score égal.
+ */
+const CH = { bassW: 0.6, change: 0.35, sevenths: true, power: true, extPenalty: 0.06, dia: 0.08 };
+
+/** Qualités d'accords reconnues : intervalles depuis la fondamentale */
+const QUALITIES: { q: ChordQuality; iv: number[]; minor: boolean }[] = [
+  { q: 'maj', iv: [0, 4, 7], minor: false },
+  { q: 'min', iv: [0, 3, 7], minor: true },
+  { q: '7', iv: [0, 4, 7, 10], minor: false },
+  { q: 'm7', iv: [0, 3, 7, 10], minor: true },
+  { q: 'maj7', iv: [0, 4, 7, 11], minor: false },
+  { q: '5', iv: [0, 7], minor: false },
+];
+
 export function detectChords(notes: RawNote[], bpm: number, offset: number, key: Key, duration: number): Chord[] {
   const step = 60 / bpm; // une décision par temps (Viterbi évite les changements inutiles)
   const nWin = Math.max(1, Math.ceil((duration - offset) / step));
   const dia = diatonic(key);
-  const cands: { root: number; minor: boolean }[] = [];
-  for (let r = 0; r < 12; r++) for (const minor of [false, true]) cands.push({ root: r, minor });
+  const quals = QUALITIES.filter((q) => (CH.sevenths || q.iv.length === 3 || q.q === '5') && (CH.power || q.q !== '5'));
+  const cands: { root: number; minor: boolean; q: ChordQuality; iv: number[] }[] = [];
+  for (let r = 0; r < 12; r++) for (const q of quals) cands.push({ root: r, minor: q.minor, q: q.q, iv: q.iv });
 
   // score de chaque accord candidat dans chaque fenêtre
   const scores: number[][] = [];
@@ -235,35 +258,38 @@ export function detectChords(notes: RawNote[], bpm: number, offset: number, key:
     const a = offset + w * step;
     const b = a + step;
     const c = new Array(12).fill(0);
-    let bassPc = -1;
-    let bassMidi = 999;
+    const bass = new Array(12).fill(0); // énergie des notes graves : la basse donne souvent la fondamentale
     for (const n of notes) {
       if (n.time >= b) break;
       const ov = Math.min(b, n.time + n.dur) - Math.max(a, n.time);
       if (ov <= 0) continue;
-      const wgt = ov * (n.amp ?? 1) * (n.midi < 55 ? 1.6 : 1);
-      c[n.midi % 12] += wgt;
-      if (n.midi < bassMidi && ov > step * 0.25) { bassMidi = n.midi; bassPc = n.midi % 12; }
+      const wgt = ov * (n.amp ?? 1);
+      c[n.midi % 12] += wgt * (n.midi < 55 ? 1.6 : 1);
+      if (n.midi < 52) bass[n.midi % 12] += wgt;
     }
     const tot = c.reduce((s, x) => s + x, 0);
+    const btot = bass.reduce((s, x) => s + x, 0);
     energy.push(tot);
     scores.push(
       cands.map((ch) => {
         if (tot <= 1e-6) return 0;
-        const tones = [ch.root, (ch.root + (ch.minor ? 3 : 4)) % 12, (ch.root + 7) % 12];
+        const tones = ch.iv.map((i) => (ch.root + i) % 12);
         let inS = 0;
         for (const p of tones) inS += c[p];
         let s = (inS - (tot - inS) * 0.45) / tot;
-        if (c[tones[1]] < tot * 0.03) s -= 0.12; // la tierce doit être présente pour trancher majeur/mineur
-        if (dia.some((d) => d.root === ch.root && d.minor === ch.minor)) s += 0.08;
-        if (bassPc === ch.root) s += 0.12;
+        // chaque note caractéristique doit être présente (tierce, septième)
+        for (let k = 1; k < tones.length; k++) if (ch.iv[k] !== 7 && c[tones[k]] < tot * 0.03) s -= 0.12;
+        if (ch.iv.length === 4) s -= CH.extPenalty; // à score égal, on préfère l'accord simple
+        if (ch.q === '5') s -= 0.1; // sans tierce : seulement si rien d'autre ne convient
+        if (dia.some((d) => d.root === ch.root && d.minor === ch.minor)) s += CH.dia;
+        if (btot > 0) s += CH.bassW * (bass[ch.root] / btot);
         return s;
       }),
     );
   }
 
   // Viterbi : on évite de changer d'accord sans raison
-  const CHANGE = 0.35;
+  const CHANGE = CH.change;
   const n = cands.length;
   let prev = scores[0].slice();
   const back: number[][] = [];
@@ -293,8 +319,8 @@ export function detectChords(notes: RawNote[], bpm: number, offset: number, key:
     const ch = cands[path[w]];
     const start = offset + w * step;
     const last = chords[chords.length - 1];
-    if (last && last.root === ch.root && last.minor === ch.minor && Math.abs(last.end - start) < 1e-6) last.end = start + step;
-    else chords.push({ root: ch.root, minor: ch.minor, start, end: start + step });
+    if (last && last.root === ch.root && last.quality === ch.q && Math.abs(last.end - start) < 1e-6) last.end = start + step;
+    else chords.push({ root: ch.root, minor: ch.minor, quality: ch.q, start, end: start + step });
   }
   return chords;
 }

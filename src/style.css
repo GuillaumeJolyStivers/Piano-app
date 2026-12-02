@@ -282,3 +282,8 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 .midi-track.l { box-shadow: inset 3px 0 0 var(--left); }
 .midi-track.both { box-shadow: inset 3px 0 0 var(--accent); }
 .midi-track.off { opacity: .55; }
+
+.kind-seg { display: flex; margin: 10px 0 6px; }
+.kind-seg button { flex: 1; font-size: 14px; padding: 8px 10px; }
+#accomp-options { margin: 8px 0; }
+#accomp-options select { max-width: 100%; }

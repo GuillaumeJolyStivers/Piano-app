@@ -1,5 +1,6 @@
 import { analyze, arrangeSong, keyName, notesFromModel, stemSensitivity, type Analysis } from './analysis';
 import { estimateLevel, type Difficulty } from './arrange';
+import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import type { Song } from './types';
 
 export type Progress = (stage: string, pct: number) => void;
@@ -115,30 +116,55 @@ export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems'>,
 }
 
 /** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */
+/** Accompagnement : style choisi et mélodie guide (jouée par l'app pour chanter dessus) */
+export interface AccompChoice {
+  style: AccompStyle;
+  guide: boolean;
+}
+
 export function songFromAnalysis(
   a: Analysis,
   title: string,
   difficulty: Difficulty,
   easyKey: boolean,
+  accomp?: AccompChoice,
 ): Song {
-  const { notes, transpose } = arrangeSong(a, { difficulty, easyKey });
+  let notes;
+  let transpose;
+  let backing: Song['backing'] = [];
+  let chords: Song['chords'];
+  if (accomp) {
+    const r = accompany(a, accomp.style, easyKey, accomp.guide);
+    ({ notes, transpose, backing, chords } = r);
+  } else {
+    ({ notes, transpose } = arrangeSong(a, { difficulty, easyKey }));
+  }
   if (!notes.length) throw new Error("La conversion n'a pas donné de notes jouables.");
   // on démarre au premier temps de la mesure de la première note
-  const bar = (60 / a.bpm) * 4;
+  const bar = (60 / a.bpm) * (accomp?.style === 'waltz' ? 3 : 4);
   const first = notes[0].time;
   const barStart = a.downbeat + Math.floor((first - a.downbeat + 0.02) / bar) * bar;
   for (const n of notes) n.time = Math.max(0, n.time - barStart);
+  backing = (backing ?? []).map((n) => ({ ...n, time: n.time - barStart })).filter((n) => n.time >= 0);
+  chords = chords?.map((c) => ({ ...c, time: c.time - barStart })).filter((c) => c.time > -bar);
 
-  const label = { easy: 'facile', medium: 'moyen', full: 'complet' }[difficulty];
+  const label = accomp
+    ? `accompagnement ${ACCOMP_STYLES.find((s) => s.id === accomp.style)?.label.toLowerCase()}`
+    : { easy: 'facile', medium: 'moyen', full: 'complet' }[difficulty];
   const keyTxt = transpose ? `${keyName(a.key)} → ${keyName(a.key, transpose)}` : keyName(a.key);
   return {
     id: `audio-${Date.now()}`,
     title,
     subtitle: `Converti · ${label} · ${keyTxt} · ${a.bpm} BPM`,
-    level: estimateLevel(notes),
+    // pour un accompagnement, le niveau dépend du style (il y a forcément beaucoup d'accords)
+    level: accomp
+      ? ({ Débutant: 2, Élémentaire: 3, Intermédiaire: 4, Avancé: 5 } as Record<string, number>)[ACCOMP_STYLES.find((s) => s.id === accomp.style)!.level] ?? 3
+      : estimateLevel(notes),
     bpm: a.bpm,
-    beatsPerBar: 4,
+    beatsPerBar: accomp?.style === 'waltz' ? 3 : 4,
     notes,
+    ...(backing.length ? { backing } : {}),
+    ...(chords?.length ? { chords } : {}),
     source: 'audio',
     createdAt: Date.now(),
   };

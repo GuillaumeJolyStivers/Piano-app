@@ -39,6 +39,12 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   Crayon pour ajouter, glisser pour déplacer ou allonger, sélection par cadre, copier/coller/dupliquer,
   annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture, et saisie au piano
   (les notes et accords joués s'écrivent à la tête de lecture). Les chansons fournies sont modifiées en copie.
+- **Accompagnement pour chanter** (depuis un MP3 ou un MIDI) : au lieu de la mélodie, l'app écrit une
+  partie de piano à partir des accords détectés, dans l'un des 13 styles (accords tenus, blanches,
+  ballade, arpèges main gauche ou droite, pop syncopée 3-3-2, croches rock, triolets soul, basse
+  d'Alberti, valse, boum-tchac/stride, bossa nova, reggae). Les accords s'enchaînent en bougeant le moins
+  possible ; leurs noms s'affichent en jeu ; la mélodie peut être jouée doucement comme guide.
+  Accords reconnus : majeurs, mineurs, septièmes (7, m7, maj7) et sans tierce.
 - **Import de fichiers MIDI intelligent** : chaque piste est analysée (mélodie, basse, doublures,
   accompagnement, batterie) ; seules la mélodie et la basse vont sur le clavier, simplifiées selon la
   difficulté (ou toutes les notes en « Original »), et le reste est joué automatiquement en

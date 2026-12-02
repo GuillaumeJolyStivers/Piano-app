@@ -32,6 +32,8 @@ export interface Song {
   notes: Note[];
   /** Accompagnement (instruments qui ne sont pas sur le clavier, pour un MIDI à plusieurs pistes) */
   backing?: BackingNote[];
+  /** Noms des accords à afficher au-dessus des notes (accompagnement) */
+  chords?: { time: number; name: string }[];
   source: 'builtin' | 'midi' | 'audio' | 'edit';
   createdAt?: number;
 }

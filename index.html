@@ -199,10 +199,20 @@
         <p class="muted" id="midi-file-name"></p>
         <label>Titre <input id="midi-title" required maxlength="120" /></label>
         <div class="analysis-summary" id="midi-summary"></div>
-        <p class="muted small">Choisis ce que joue chaque instrument. Seules les mains apparaissent sur le clavier :
+        <div class="seg kind-seg" id="midi-kind" role="group" aria-label="Type de partition">
+          <button type="button" data-kind="melody" class="on">🎵 Jouer les pistes</button>
+          <button type="button" data-kind="accomp">🎤 Accompagner (pour chanter)</button>
+        </div>
+        <div id="midi-accomp-options" class="hidden">
+          <label class="sound">Style <select id="midi-accomp-style"></select></label>
+          <p class="muted small" id="midi-accomp-desc"></p>
+          <label class="check"><input type="checkbox" id="midi-accomp-guide" checked />
+            Faire entendre la mélodie (pistes « main droite »), doucement, pour chanter dessus</label>
+        </div>
+        <p class="muted small" id="midi-tracks-help">Choisis ce que joue chaque instrument. Seules les mains apparaissent sur le clavier :
           l'accompagnement est joué automatiquement par l'app, pour que le morceau sonne complet.</p>
         <div class="midi-tracks" id="midi-tracks"></div>
-        <fieldset>
+        <fieldset id="midi-diff">
           <legend>Difficulté</legend>
           <label><input type="radio" name="mdiff" value="original" /> <b>Original</b> : toutes les notes des pistes choisies</label>
           <label><input type="radio" name="mdiff" value="easy" /> <b>Facile</b> : la mélodie seule, main droite</label>
@@ -245,7 +255,17 @@
         <!-- Étape 2 : réglages et écoute -->
         <div id="convert-step2" class="hidden">
           <div class="analysis-summary" id="analysis-summary"></div>
-          <fieldset>
+          <div class="seg kind-seg" id="convert-kind" role="group" aria-label="Type de partition">
+            <button type="button" data-kind="melody" class="on">🎵 Jouer la mélodie</button>
+            <button type="button" data-kind="accomp">🎤 Accompagner (pour chanter)</button>
+          </div>
+          <div id="accomp-options" class="hidden">
+            <label class="sound">Style <select id="accomp-style"></select></label>
+            <p class="muted small" id="accomp-desc"></p>
+            <label class="check"><input type="checkbox" id="accomp-guide" checked />
+              Faire entendre la mélodie, doucement, pour chanter dessus</label>
+          </div>
+          <fieldset id="melody-options">
             <legend>Difficulté</legend>
             <label><input type="radio" name="diff" value="easy" checked /> <b>Facile</b> : la mélodie, main droite</label>
             <label><input type="radio" name="diff" value="medium" /> <b>Moyen</b> : mélodie + basse des accords, main gauche</label>

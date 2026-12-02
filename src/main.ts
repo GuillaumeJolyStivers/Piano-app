@@ -7,6 +7,7 @@ import { LESSONS, LEVELS, type Lesson } from './lessons';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
 import { SOUNDS, Synth, type SoundId } from './synth';
 import { AppOutput } from './output';
+import { ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { conversionEnded, conversionStarted, releaseModels } from './models';
 import { Editor } from './editor';
 import type { Settings, Song } from './types';
@@ -258,19 +259,48 @@ function renderMidiTracks() {
   );
 }
 
+let midiKind: 'melody' | 'accomp' = 'melody';
+{
+  const sel = $<HTMLSelectElement>('midi-accomp-style');
+  sel.innerHTML = ACCOMP_STYLES.map((s) => `<option value="${s.id}">${s.label} — ${s.level}</option>`).join('');
+  sel.value = 'ballad';
+  const desc = () => { $('midi-accomp-desc').textContent = ACCOMP_STYLES.find((s) => s.id === sel.value)?.desc ?? ''; };
+  desc();
+  sel.addEventListener('change', () => { desc(); refreshMidi(); });
+  $('midi-accomp-guide').addEventListener('change', () => refreshMidi());
+  document.querySelectorAll<HTMLButtonElement>('#midi-kind button').forEach((b) =>
+    b.addEventListener('click', () => {
+      midiKind = b.dataset.kind as 'melody' | 'accomp';
+      document.querySelectorAll('#midi-kind button').forEach((x) => x.classList.toggle('on', x === b));
+      $('midi-accomp-options').classList.toggle('hidden', midiKind !== 'accomp');
+      $('midi-diff').classList.toggle('hidden', midiKind === 'accomp');
+      $('midi-tracks-help').textContent =
+        midiKind === 'accomp'
+          ? "Les accords sont lus dans tous les instruments gardés. La ou les pistes « main droite » servent de mélodie guide."
+          : "Choisis ce que joue chaque instrument. Seules les mains apparaissent sur le clavier : l'accompagnement est joué automatiquement par l'app, pour que le morceau sonne complet.";
+      refreshMidi();
+    }),
+  );
+}
+
 function refreshMidi() {
   if (!midiParsed) return;
   stopPreview();
   const diff = (document.querySelector('input[name="mdiff"]:checked') as HTMLInputElement).value as MidiDifficulty;
   const title = $<HTMLInputElement>('midi-title').value.trim() || midiParsed.title;
+  const accomp =
+    midiKind === 'accomp'
+      ? { style: $<HTMLSelectElement>('midi-accomp-style').value as AccompStyle, guide: $<HTMLInputElement>('midi-accomp-guide').checked }
+      : undefined;
   try {
-    const r = buildMidiSong(midiParsed, midiRoles, diff, $<HTMLInputElement>('midi-easykey').checked, title);
+    const r = buildMidiSong(midiParsed, midiRoles, diff, $<HTMLInputElement>('midi-easykey').checked, title, accomp);
     midiSong = r.song;
     const rh = r.song.notes.filter((n) => n.hand === 'R').length;
     const lh = r.playable - rh;
     $('midi-info').textContent =
       `Sur le clavier : ${r.playable} notes (main droite ${rh}, main gauche ${lh}) · niveau ${r.song.level}` +
-      (r.backing ? ` · accompagnement joué automatiquement : ${r.backing} notes` : '');
+      (r.song.chords?.length ? ` · ${r.song.chords.length} accords affichés` : '') +
+      (r.backing ? (midiKind === 'accomp' ? ` · mélodie guide : ${r.backing} notes` : ` · accompagnement joué automatiquement : ${r.backing} notes`) : '');
     $('midi-error').classList.add('hidden');
   } catch (err) {
     midiSong = null;
@@ -381,12 +411,39 @@ function playPreview(song: Song, buttonId: string) {
   previewTimers.push(window.setTimeout(stopPreview, Math.min(40, end) * 1000 + 600));
 }
 
+let convertKind: 'melody' | 'accomp' = 'melody';
+
 function convertChoice() {
   return {
     diff: (document.querySelector('input[name="diff"]:checked') as HTMLInputElement).value as Difficulty,
     easyKey: $<HTMLInputElement>('convert-easykey').checked,
     title: $<HTMLInputElement>('convert-title').value.trim() || 'Mon morceau',
+    accomp:
+      convertKind === 'accomp'
+        ? { style: $<HTMLSelectElement>('accomp-style').value as AccompStyle, guide: $<HTMLInputElement>('accomp-guide').checked }
+        : undefined,
   };
+}
+
+// type de partition : mélodie ou accompagnement
+{
+  const sel = $<HTMLSelectElement>('accomp-style');
+  sel.innerHTML = ACCOMP_STYLES.map((s) => `<option value="${s.id}">${s.label} — ${s.level}</option>`).join('');
+  const desc = () => {
+    $('accomp-desc').textContent = ACCOMP_STYLES.find((s) => s.id === sel.value)?.desc ?? '';
+  };
+  desc();
+  sel.addEventListener('change', () => { desc(); void refreshArrangement(); });
+  $('accomp-guide').addEventListener('change', () => void refreshArrangement());
+  document.querySelectorAll<HTMLButtonElement>('#convert-kind button').forEach((b) =>
+    b.addEventListener('click', () => {
+      convertKind = b.dataset.kind as 'melody' | 'accomp';
+      document.querySelectorAll('#convert-kind button').forEach((x) => x.classList.toggle('on', x === b));
+      $('accomp-options').classList.toggle('hidden', convertKind !== 'accomp');
+      $('melody-options').classList.toggle('hidden', convertKind === 'accomp');
+      void refreshArrangement();
+    }),
+  );
 }
 
 /** Recalcule l'arrangement (instantané) à partir de l'analyse et affiche le résumé. */
@@ -396,9 +453,9 @@ async function refreshArrangement() {
   const { songFromAnalysis } = await import('./convert');
   const { keyName, chordName, easyShift } = await import('./analysis');
   const a = analysisResult.analysis;
-  const { diff, easyKey, title } = convertChoice();
+  const { diff, easyKey, title, accomp } = convertChoice();
   try {
-    previewSong = songFromAnalysis(a, title, diff, easyKey);
+    previewSong = songFromAnalysis(a, title, diff, easyKey, accomp);
     $('convert-error').classList.add('hidden');
   } catch (err) {
     previewSong = null;
@@ -440,7 +497,9 @@ async function refreshArrangement() {
   if (previewSong) {
     const hands = new Set(previewSong.notes.map((n) => n.hand));
     $('arrangement-info').textContent =
-      `${previewSong.notes.length} notes · ${hands.size === 2 ? 'deux mains' : 'main droite'} · niveau ${previewSong.level}`;
+      `${previewSong.notes.length} notes · ${hands.size === 2 ? 'deux mains' : 'main droite'} · niveau ${previewSong.level}` +
+      (previewSong.chords?.length ? ` · ${previewSong.chords.length} accords affichés` : '') +
+      (previewSong.backing?.length ? ' · mélodie guide jouée par l\'app' : '');
   }
 }
 
@@ -613,7 +672,7 @@ function openGame(song: Song) {
   // Si le morceau n'a qu'une main, on la sélectionne automatiquement
   const hands = new Set(song.notes.map((n) => n.hand));
   if (hands.size === 1) settings.hands = hands.has('L') ? 'L' : 'R';
-  else if ('lesson' in song) settings.hands = 'both'; // une carte à deux mains se travaille à deux mains
+  else if ('lesson' in song || song.chords?.length) settings.hands = 'both'; // carte d'apprentissage ou accompagnement : deux mains
   else if (settings.hands !== 'both' && !hands.has(settings.hands)) settings.hands = 'both';
   saveSettings(settings);
   $('game-title').textContent = song.title;

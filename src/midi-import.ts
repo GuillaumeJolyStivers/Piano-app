@@ -11,6 +11,7 @@
  */
 import { Midi } from '@tonejs/midi';
 import { analyze, arrangeSong } from './analysis';
+import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { estimateLevel, limitPolyphony, splitHands, type Difficulty, type RawNote } from './arrange';
 import type { BackingNote, Note, Song } from './types';
 
@@ -173,8 +174,11 @@ function decodeTitle(name: string | undefined): string {
 /** Rôles proposés pour chaque piste. */
 export function guessRoles(p: ParsedMidi): Map<number, TrackRole> {
   const roles = new Map<number, TrackRole>();
-  const pitched = p.tracks.filter((t) => !t.percussion);
-  for (const t of p.tracks) roles.set(t.id, t.percussion ? 'off' : 'acc');
+  // batterie, ou piste parasite : notes hors des 88 touches, ou presque aucune note par rapport au reste
+  const total = p.tracks.reduce((s, t) => s + (t.percussion ? 0 : t.notes.length), 0);
+  const junk = (t: MidiTrackInfo) => t.percussion || t.median < 21 || t.median > 108 || t.notes.length < Math.min(8, total * 0.01);
+  const pitched = p.tracks.filter((t) => !junk(t));
+  for (const t of p.tracks) roles.set(t.id, junk(t) ? 'off' : 'acc');
   if (p.pianoScore) {
     // partition de piano : une piste par main, ou une seule piste pour les deux mains
     if (pitched.length === 1) roles.set(pitched[0].id, 'both');
@@ -221,7 +225,15 @@ export interface MidiBuild {
 }
 
 /** Construit le morceau : clavier (mains) + accompagnement automatique. */
-export function buildMidiSong(p: ParsedMidi, roles: Map<number, TrackRole>, difficulty: MidiDifficulty, easyKey: boolean, title: string): MidiBuild {
+export function buildMidiSong(
+  p: ParsedMidi,
+  roles: Map<number, TrackRole>,
+  difficulty: MidiDifficulty,
+  easyKey: boolean,
+  title: string,
+  accomp?: { style: AccompStyle; guide: boolean },
+): MidiBuild {
+  if (accomp) return buildMidiAccomp(p, roles, easyKey, title, accomp);
   const of = (r: TrackRole) => p.tracks.filter((t) => roles.get(t.id) === r && !t.percussion).flatMap((t) => t.notes);
   const right = of('R');
   const left = of('L');
@@ -284,6 +296,51 @@ export function buildMidiSong(p: ParsedMidi, roles: Map<number, TrackRole>, diff
       beatsPerBar: p.beatsPerBar,
       notes,
       backing,
+      source: 'midi',
+      createdAt: Date.now(),
+    },
+    playable: notes.length,
+    backing: backing.length,
+  };
+}
+
+/**
+ * Accompagnement pour chanter : les accords sont lus dans les notes du fichier (fiables), puis
+ * l'accompagnement est écrit dans le style choisi. La mélodie (pistes « main droite ») peut être
+ * jouée doucement par l'app comme guide.
+ */
+function buildMidiAccomp(
+  p: ParsedMidi,
+  roles: Map<number, TrackRole>,
+  easyKey: boolean,
+  title: string,
+  accomp: { style: AccompStyle; guide: boolean },
+): MidiBuild {
+  const used = p.tracks.filter((t) => !t.percussion && roles.get(t.id) !== 'off');
+  const all = used.flatMap((t) => t.notes).sort((a, b) => a.time - b.time);
+  if (!all.length) throw new Error('Aucune piste à analyser : garde au moins un instrument.');
+  const melody = line(used.filter((t) => roles.get(t.id) === 'R' || roles.get(t.id) === 'both').flatMap((t) => t.notes), true);
+  const a = analyze(all, { vocals: melody.length ? melody : undefined }, { beats: p.beats, trusted: true });
+  const r = accompany(a, accomp.style, easyKey, accomp.guide && melody.length > 0, p.beatsPerBar);
+  if (!r.notes.length) throw new Error("Impossible d'écrire un accompagnement pour ce fichier.");
+  const bar = (60 / a.bpm) * (accomp.style === 'waltz' ? 3 : p.beatsPerBar);
+  const first = r.notes[0].time;
+  const barStart = Math.max(0, a.downbeat + Math.floor((first - a.downbeat + 0.02) / bar) * bar);
+  const notes = r.notes.map((n) => ({ ...n, time: n.time - barStart }));
+  const backing = r.backing.map((n) => ({ ...n, time: n.time - barStart })).filter((n) => n.time >= 0);
+  const chords = r.chords.map((c) => ({ ...c, time: c.time - barStart })).filter((c) => c.time > -bar);
+  const st = ACCOMP_STYLES.find((s) => s.id === accomp.style)!;
+  return {
+    song: {
+      id: `midi-${Date.now()}`,
+      title,
+      subtitle: `MIDI · accompagnement ${st.label.toLowerCase()} · ${a.bpm} BPM`,
+      level: ({ Débutant: 2, Élémentaire: 3, Intermédiaire: 4, Avancé: 5 } as Record<string, number>)[st.level] ?? 3,
+      bpm: a.bpm,
+      beatsPerBar: accomp.style === 'waltz' ? 3 : p.beatsPerBar,
+      notes,
+      ...(backing.length ? { backing } : {}),
+      chords,
       source: 'midi',
       createdAt: Date.now(),
     },
