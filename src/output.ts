@@ -1,0 +1,40 @@
+import type { InputManager } from './input';
+import type { Synth } from './synth';
+
+/**
+ * Notes jouées par l'app elle-même (mode écoute, accompagnement, écoute d'une conversion) :
+ * soit par le synthé de l'ordinateur, soit envoyées au piano en MIDI pour qu'il les joue avec
+ * ses propres sons.
+ */
+export class AppOutput {
+  usePiano = false;
+
+  constructor(
+    private synth: Synth,
+    private input: InputManager,
+  ) {}
+
+  /** Le piano joue-t-il vraiment (option activée et sortie MIDI disponible) ? */
+  get toPiano(): boolean {
+    return this.usePiano && this.input.hasOutput();
+  }
+
+  unlock() {
+    this.synth.unlock();
+  }
+
+  noteOn(midi: number, velocity = 80, duration?: number) {
+    if (this.toPiano) this.input.sendNote(midi, velocity, duration);
+    else this.synth.noteOn(midi, velocity, duration);
+  }
+
+  noteOff(midi: number) {
+    this.input.sendNoteOff(midi);
+    this.synth.noteOff(midi);
+  }
+
+  allOff() {
+    this.input.allNotesOff();
+    this.synth.allOff();
+  }
+}

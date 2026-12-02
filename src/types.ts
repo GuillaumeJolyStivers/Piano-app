@@ -36,6 +36,7 @@ export interface Settings {
   keyboard: 'fit' | 'full'; // clavier ajusté au morceau, ou les 88 touches
   locate: boolean; // repérage des touches extrêmes avant de jouer
   sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
+  pianoOut: boolean; // l'accompagnement et le mode écoute sont joués par le piano (MIDI)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -48,4 +49,5 @@ export const DEFAULT_SETTINGS: Settings = {
   keyboard: 'fit',
   locate: true,
   sound: 'grand',
+  pianoOut: false,
 };

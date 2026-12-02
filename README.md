@@ -7,6 +7,9 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 - **Piano USB (MIDI)** : détecté automatiquement dans Google Chrome.
 - **Mode écoute** : l'app joue tout le morceau seule (notes qui tombent, touches qui s'allument),
   pour l'entendre et le voir avant de s'y mettre.
+- **Faire jouer le piano** : le mode écoute et l'accompagnement peuvent être joués par le piano lui-même,
+  en lui envoyant les notes en MIDI par le câble USB (avec ses propres sons). Les échos éventuels du
+  piano sont ignorés, et toutes les notes sont coupées à la pause ou au retour au menu.
 - **Mode attente** : la musique s'arrête jusqu'à ce que la bonne note soit jouée.
 - **Main droite / main gauche / deux mains** : la main non travaillée est jouée par l'app (accompagnement).
 - **Vitesse réglable** de 25 % à 150 %.
@@ -54,8 +57,7 @@ npm run dev
 - [ ] App Mac (Tauri) avec MIDI natif
 - [x] Piano 16-bit style console SNES
 - [ ] Encore plus de sonorités
-- [ ] Mode écoute joué par le piano lui-même : envoyer les notes au piano en MIDI (USB) pour qu'il les joue
-  avec ses propres sons, au lieu des haut-parleurs de l'ordinateur (à vérifier : réception MIDI du Startone FP-90)
+- [x] Mode écoute joué par le piano lui-même (sortie MIDI) — à confirmer sur le Startone FP-90
 
 ## Crédits
 

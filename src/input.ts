@@ -7,6 +7,8 @@ export type NoteListener = (midi: number, on: boolean, velocity: number) => void
 export interface InputStatus {
   supported: boolean;
   devices: string[];
+  /** Sorties MIDI disponibles (pour faire jouer le piano par l'app) */
+  outputs: string[];
   error?: string;
 }
 
@@ -21,7 +23,10 @@ export class InputManager {
   private statusListeners = new Set<(s: InputStatus) => void>();
   private access: MIDIAccess | null = null;
   private keyOctave = 0;
-  status: InputStatus = { supported: 'requestMIDIAccess' in navigator, devices: [] };
+  status: InputStatus = { supported: 'requestMIDIAccess' in navigator, devices: [], outputs: [] };
+  /** Instant (performance.now) jusqu'auquel un « note on » reçu est l'écho d'une note envoyée */
+  private echoUntil = new Map<number, number>();
+  private sounding = new Set<number>();
 
   onNote(fn: NoteListener): () => void {
     this.listeners.add(fn);
@@ -62,7 +67,63 @@ export class InputManager {
       names.push(input.name || 'Piano MIDI');
       input.onmidimessage = (ev) => this.handleMidi(ev.data);
     });
-    this.setStatus({ devices: names, error: undefined });
+    const outs: string[] = [];
+    this.access.outputs.forEach((o) => {
+      if (o.state === 'connected') outs.push(o.name || 'Piano MIDI');
+    });
+    this.setStatus({ devices: names, outputs: outs, error: undefined });
+  }
+
+  // ---------- Sortie MIDI : faire jouer le piano ----------
+
+  /** Sortie choisie : celle qui porte le même nom que l'entrée (le même piano), sinon la première. */
+  private output(): MIDIOutput | null {
+    if (!this.access) return null;
+    let first: MIDIOutput | null = null;
+    let match: MIDIOutput | null = null;
+    this.access.outputs.forEach((o) => {
+      if (o.state !== 'connected') return;
+      first ??= o;
+      if (!match && this.status.devices.includes(o.name || '')) match = o;
+    });
+    return match ?? first;
+  }
+
+  hasOutput(): boolean {
+    return !!this.output();
+  }
+
+  /** Joue une note sur le piano (canal 1). Avec une durée, l'arrêt est programmé à l'avance. */
+  sendNote(midi: number, velocity: number, duration?: number) {
+    const out = this.output();
+    if (!out) return;
+    const now = performance.now();
+    const vel = Math.max(1, Math.min(127, Math.round(velocity)));
+    if (this.sounding.has(midi)) out.send([0x80, midi, 0]);
+    out.send([0x90, midi, vel]);
+    this.sounding.add(midi);
+    this.echoUntil.set(midi, now + 80);
+    if (duration !== undefined) {
+      const at = now + Math.max(0.05, duration) * 1000;
+      out.send([0x80, midi, 0], at);
+      setTimeout(() => this.sounding.delete(midi), at - now + 10);
+    }
+  }
+
+  sendNoteOff(midi: number) {
+    const out = this.output();
+    if (!out || !this.sounding.has(midi)) return;
+    out.send([0x80, midi, 0]);
+    this.sounding.delete(midi);
+  }
+
+  /** Coupe toutes les notes envoyées (pause, retour au menu…). */
+  allNotesOff() {
+    const out = this.output();
+    if (!out) return;
+    for (const m of this.sounding) out.send([0x80, m, 0]);
+    this.sounding.clear();
+    out.send([0xb0, 123, 0]); // « All Notes Off »
   }
 
   private handleMidi(data: Uint8Array | null) {
@@ -70,7 +131,11 @@ export class InputManager {
     const cmd = data[0] & 0xf0;
     const note = data[1];
     const vel = data[2];
-    if (cmd === 0x90 && vel > 0) this.emit(note, true, vel);
+    if (cmd === 0x90 && vel > 0) {
+      // certains pianos renvoient les notes qu'on leur envoie : ce n'est pas la joueuse
+      if ((this.echoUntil.get(note) ?? 0) > performance.now()) return;
+      this.emit(note, true, vel);
+    }
     else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this.emit(note, false, 0);
   }
 

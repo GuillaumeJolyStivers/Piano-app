@@ -1,5 +1,6 @@
 import { describe, frName, isBlack, octave } from './notes';
 import type { Synth } from './synth';
+import type { AppOutput } from './output';
 import type { InputManager } from './input';
 import type { Note, Settings, Song } from './types';
 
@@ -100,6 +101,8 @@ export class Game {
     private settings: Settings,
     input: InputManager,
     private synth: Synth,
+    /** Notes jouées par l'app (écoute, accompagnement) : synthé ou piano en MIDI */
+    private out: AppOutput,
     private onHud: (h: HudState) => void,
     private onEnd: (r: GameResult) => void,
     /** Mode écoute : l'app joue tout le morceau elle-même, sans score */
@@ -129,6 +132,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.unsub();
     this.synth.allOff();
+    this.out.allOff();
   }
 
   start() {
@@ -142,7 +146,10 @@ export class Game {
   togglePause() {
     if (!this.started || this.finished) return;
     this.paused = !this.paused;
-    if (this.paused) this.synth.allOff();
+    if (this.paused) {
+      this.synth.allOff();
+      this.out.allOff();
+    }
     this.last = performance.now();
     this.emitHud();
   }
@@ -351,7 +358,7 @@ export class Game {
     while (this.autoPtr < this.notes.length && this.notes[this.autoPtr].time <= nt) {
       const n = this.notes[this.autoPtr++];
       if (n.state === 'auto' && !n.played && (this.demo || this.settings.accompaniment)) {
-        this.synth.noteOn(n.midi, 70, n.dur / this.settings.speed);
+        this.out.noteOn(n.midi, this.demo ? 80 : 70, n.dur / this.settings.speed);
       }
       n.played = true;
     }
@@ -366,6 +373,7 @@ export class Game {
   private finish() {
     this.finished = true;
     this.synth.allOff();
+    this.out.allOff();
     const total = this.notes.filter((n) => n.state === 'hit' || n.state === 'missed' || n.state === 'pending').length;
     const hits = this.perfect + this.good;
     const accuracy = total === 0 ? 1 : hits / (total + this.wrong * 0.5);

@@ -5,6 +5,7 @@ import { importMidiFile } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
 import { SOUNDS, Synth, type SoundId } from './synth';
+import { AppOutput } from './output';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -15,6 +16,9 @@ const synth = new Synth();
 let settings: Settings = loadSettings();
 if (!SOUNDS.some((s) => s.id === settings.sound)) settings.sound = 'grand';
 synth.setSound(settings.sound);
+const appOut = new AppOutput(synth, input);
+appOut.usePiano = settings.pianoOut;
+window.addEventListener('pagehide', () => appOut.allOff());
 synth.onLoadState = (state, pct) => {
   const el = $('sound-state');
   el.textContent =
@@ -42,6 +46,14 @@ input.onStatus((s) => {
     el.textContent = '🔌 Aucun piano détecté : branche le câble USB';
     el.classList.add('warn');
   }
+});
+input.onStatus((s) => {
+  const box = document.getElementById('opt-pianoout') as HTMLInputElement | null;
+  if (!box) return;
+  box.disabled = !s.outputs.length;
+  box.parentElement!.title = s.outputs.length
+    ? `Le mode écoute et l'accompagnement sont joués par le piano (${s.outputs[0]}) avec ses propres sons`
+    : 'Branche le piano en USB pour pouvoir le faire jouer';
 });
 void input.init();
 
@@ -152,7 +164,7 @@ function saveSeparatePref(v: boolean) {
 
 function stopPreview() {
   previewTimers.splice(0).forEach((t) => clearTimeout(t));
-  synth.allOff();
+  appOut.allOff();
   $('convert-listen').textContent = '▶ Écouter le résultat';
 }
 
@@ -276,7 +288,7 @@ $('convert-listen').addEventListener('click', () => {
   $('convert-listen').textContent = '■ Arrêter';
   const notes = previewSong.notes.filter((n) => n.time < 40);
   for (const n of notes) {
-    previewTimers.push(window.setTimeout(() => synth.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
+    previewTimers.push(window.setTimeout(() => appOut.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
   }
   const end = notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
   previewTimers.push(window.setTimeout(stopPreview, end * 1000 + 600));
@@ -359,7 +371,7 @@ function startGame() {
   if (!current) return;
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
-  game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, onHud, onEnd, demo);
+  game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, appOut, onHud, onEnd, demo);
   $('listen-btn').textContent = demo ? '🎹 Jouer moi-même' : '▶ Écouter le morceau';
   $('listen-btn').classList.toggle('primary', demo);
   // en écoute, pas d'écran « Prête ? » : la lecture démarre tout de suite
@@ -435,6 +447,7 @@ function syncControls() {
   $<HTMLInputElement>('opt-accomp').checked = settings.accompaniment;
   $<HTMLInputElement>('opt-mysound').checked = settings.mySound;
   $<HTMLSelectElement>('opt-sound').value = settings.sound;
+  $<HTMLInputElement>('opt-pianoout').checked = settings.pianoOut;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
@@ -470,6 +483,11 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
     sel.blur();
   });
 }
+$<HTMLInputElement>('opt-pianoout').addEventListener('change', (e) => {
+  appOut.allOff();
+  appOut.usePiano = (e.target as HTMLInputElement).checked;
+  updateSettings({ pianoOut: appOut.usePiano });
+});
 $<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
   updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
 );

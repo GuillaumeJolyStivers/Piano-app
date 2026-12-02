@@ -47,6 +47,8 @@
           <summary>Jouer avec les sons de l'app (piano à queue, synthés…)</summary>
           <p>Choisis un son dans la liste « Son » pendant le jeu, puis coche « Son de l'app pour mes notes ».
             Baisse le volume du piano à zéro pour n'entendre que le son de l'app, dans les haut-parleurs du Mac ou dans un casque branché au Mac.</p>
+          <p>À l'inverse, « 🎹 Faire jouer le piano » envoie au piano, par le câble USB, les notes jouées par l'app
+            (mode écoute et accompagnement) : c'est le piano qui les joue, avec ses propres sons.</p>
         </details>
       </main>
     </section>
@@ -78,6 +80,7 @@
         <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
         <label class="sound">Son <select id="opt-sound"></select> <span id="sound-state" class="muted"></span></label>
         <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
+        <label class="toggle"><input type="checkbox" id="opt-pianoout" /> 🎹 Faire jouer le piano</label>
         <label class="toggle"><input type="checkbox" id="opt-full" /> Clavier 88 touches</label>
         <label class="toggle"><input type="checkbox" id="opt-locate" /> Repérage avant de jouer</label>
         <button id="listen-btn" class="btn small">▶ Écouter le morceau</button>
