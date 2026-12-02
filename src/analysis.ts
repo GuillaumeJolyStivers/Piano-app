@@ -417,12 +417,25 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
     if (g && Math.abs(g[0].time - n.time) < 1e-3) g.push(n);
     else groups.push([n]);
   }
-  const maxAmp = Math.max(...q.map((n) => n.amp ?? 1));
+  // force relative aux notes voisines (± 6 s) : un couplet chanté doucement n'est pas ignoré
+  // parce qu'un refrain plus fort arrive ensuite
+  const localMax = new Map<RawNote, number>();
+  {
+    let lo = 0;
+    let hi = 0;
+    const win: RawNote[] = [];
+    for (const n of q) {
+      while (hi < q.length && q[hi].time <= n.time + 6) win.push(q[hi++]);
+      while (lo < hi && q[lo].time < n.time - 6) { win.splice(win.indexOf(q[lo]), 1); lo++; }
+      localMax.set(n, Math.max(1e-6, ...win.map((x) => x.amp ?? 1)));
+    }
+  }
+  const threshold = fromStem ? 0.28 : 0.38; // une piste séparée est propre : on peut être moins strict
   const base = (n: RawNote) =>
-    ((n.amp ?? 1) / maxAmp) * 1.0 +
+    ((n.amp ?? 1) / localMax.get(n)!) * 1.0 +
     0.3 * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
     0.2 * Math.min(1, n.dur / beat) -
-    0.38;
+    threshold;
 
   // états : chaque note candidate du groupe, ou « rien » (qui garde la dernière hauteur)
   type St = { score: number; last: number | null; lastEnd: number; lastAmp: number; from: number; pick: RawNote | null };
@@ -500,6 +513,7 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
 
   // --- main droite : mélodie
   let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc);
+  if (a.melodySrc) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false), a, bar);
   if (difficulty === 'easy') {
     const kept: RawNote[] = [];
     for (const n of mel) {
@@ -537,7 +551,13 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
       );
       let midi: number | null = null;
       if (cands.length) {
-        const w = (n: RawNote) => (n.amp ?? 1) * (Math.min(n.time + n.dur, t + bassStep) - Math.max(n.time, t));
+        // les notes de l'accord en cours sont favorisées (le piano « déborde » parfois sur la basse)
+        const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
+        const tones = c ? [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12] : null;
+        const w = (n: RawNote) =>
+          (n.amp ?? 1) *
+          (Math.min(n.time + n.dur, t + bassStep) - Math.max(n.time, t)) *
+          (!tones || tones.includes(n.midi % 12) ? 1 : 0.35);
         midi = cands.reduce((x, y) => (w(y) > w(x) ? y : x)).midi;
       } else if (hasSound(t, bassStep)) {
         const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
@@ -615,14 +635,32 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
 }
 
 /** Durées : chaque note s'arrête avant la suivante de la même main (sauf accords). */
-/** Prolonge une note jusqu'à la suivante si le blanc entre les deux est court (< 1 temps). */
+/**
+ * Mélodie hybride : là où personne ne chante pendant au moins une demi-mesure (intro, pont
+ * instrumental…), on reprend la mélodie jouée par les instruments, pour ne pas laisser la main
+ * droite sans rien pendant que la musique continue.
+ */
+function fillFromMix(vocal: RawNote[], mix: RawNote[], a: Analysis, bar: number): RawNote[] {
+  const out = [...vocal];
+  const starts = [a.raw[0]?.time ?? 0, ...vocal.map((n) => n.time + n.dur)];
+  const ends = [...vocal.map((n) => n.time), a.duration];
+  for (let i = 0; i < starts.length; i++) {
+    const g0 = starts[i] + 0.05;
+    const g1 = ends[i] - 0.05;
+    if (g1 - g0 < bar / 2) continue;
+    out.push(...mix.filter((n) => n.time >= g0 && n.time + Math.min(n.dur, 0.3) <= g1));
+  }
+  return out.sort((x, y) => x.time - y.time);
+}
+
+/** Prolonge une note jusqu'à la suivante si le blanc entre les deux est court (< 2 temps). */
 function fillGaps(notes: Note[], beat: number) {
   for (let i = 0; i + 1 < notes.length; i++) {
     let j = i + 1;
     while (j < notes.length && notes[j].time - notes[i].time < 1e-3) j++;
     if (j >= notes.length) break;
     const gap = notes[j].time - (notes[i].time + notes[i].dur);
-    if (gap > 0 && gap < beat) notes[i].dur = (notes[j].time - notes[i].time) * 0.95;
+    if (gap > 0 && gap < beat * 2) notes[i].dur = (notes[j].time - notes[i].time) * 0.95;
   }
 }
 

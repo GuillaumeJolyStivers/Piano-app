@@ -52,6 +52,8 @@ npm run dev
 - [x] Séparation des instruments (Demucs) dans le navigateur
 - [ ] App Mac (Tauri) avec MIDI natif
 - [ ] Plus de sonorités, dont un piano 16-bit style console SNES
+- [ ] Mode écoute joué par le piano lui-même : envoyer les notes au piano en MIDI (USB) pour qu'il les joue
+  avec ses propres sons, au lieu des haut-parleurs de l'ordinateur (à vérifier : réception MIDI du Startone FP-90)
 
 ## Crédits
 
