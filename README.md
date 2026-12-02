@@ -83,6 +83,7 @@ npm run dev
 - [x] Mode écoute joué par le piano lui-même (sortie MIDI) — à confirmer sur le Startone FP-90
 - [x] Accompagnement MIDI : menu des pistes, instruments d'origine, batterie
 - [ ] **En cours** : affiner la conversion MP3 → morceau jouable (comparaison avec les MIDI d'origine de plusieurs albums)
+- [ ] Conversion en pistes séparées (chant, basse, batterie, autres) avec le menu des pistes, comme un import MIDI
 - [ ] Claviers avec moins de touches (61, 49, 37…) : choix du clavier, morceaux ramenés dans la tessiture disponible
 - [ ] Applications de bureau Mac, Windows et Linux (Tauri, MIDI natif) — à la fin, une fois la version web satisfaisante
 
