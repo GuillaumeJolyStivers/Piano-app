@@ -20,7 +20,7 @@ export interface Song {
   bpm: number;
   beatsPerBar: number;
   notes: Note[];
-  source: 'builtin' | 'midi' | 'audio';
+  source: 'builtin' | 'midi' | 'audio' | 'edit';
   createdAt?: number;
 }
 

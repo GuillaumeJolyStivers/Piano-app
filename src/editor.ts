@@ -1,0 +1,778 @@
+/**
+ * Éditeur de morceaux (« piano roll ») : le temps va de gauche à droite, les notes de bas en haut.
+ * Sert à corriger un morceau converti ou à en écrire un de zéro, à la souris ou au piano.
+ *
+ * Les notes sont manipulées en temps musicaux (battements) : changer le tempo garde le rythme.
+ */
+import { estimateLevel } from './arrange';
+import type { InputManager } from './input';
+import { frName, isBlack, octave } from './notes';
+import type { AppOutput } from './output';
+import type { Hand, Note, Song } from './types';
+
+interface ENote {
+  id: number;
+  midi: number;
+  start: number; // en temps (battements)
+  len: number; // en temps
+  hand: Hand;
+}
+
+type HandMode = 'auto' | Hand;
+type Tool = 'pencil' | 'select';
+type Drag =
+  | { kind: 'move'; x0: number; y0: number; orig: Map<number, { start: number; midi: number }>; lead: ENote; lastMidi: number }
+  | { kind: 'resize'; x0: number; orig: Map<number, number> }
+  | { kind: 'band'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
+  | { kind: 'ruler' };
+
+const LO = 21;
+const HI = 108;
+const KB_W = 64; // largeur du clavier à gauche
+const RULER_H = 26;
+const COLORS = {
+  R: { fill: '#4f9dff', edge: '#2563c9' },
+  L: { fill: '#ff9f43', edge: '#c96d12' },
+};
+
+export interface EditorDeps {
+  input: InputManager;
+  out: AppOutput;
+  /** Enregistre le morceau ; `play` : lancer le jeu ensuite */
+  onSave: (song: Song, play: boolean) => void;
+  onClose: () => void;
+  toast: (msg: string) => void;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export class Editor {
+  private notes: ENote[] = [];
+  private selected = new Set<number>();
+  private nextId = 1;
+  private bpm = 90;
+  private beatsPerBar = 4;
+  private snap = 0.5;
+  private handMode: HandMode = 'auto';
+  private tool: Tool = 'pencil';
+  private stepInput = false;
+  private lastLen = 1;
+  private playhead = 0;
+  private pxPerBeat = 64;
+  private rowH = 14;
+  private scrollX = 0; // en temps
+  private scrollY = 0; // en pixels
+  private drag: Drag | null = null;
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private clipboard: ENote[] = [];
+  private dirty = false;
+  private source: Song | null = null;
+  private playing: { startBeat: number; t0: number; timers: number[]; end: number } | null = null;
+  private raf = 0;
+  private unsubNote: (() => void) | null = null;
+  private lastStep = { at: 0, start: 0 };
+  private hover: { beat: number; midi: number } | null = null;
+  private canvas = $<HTMLCanvasElement>('ed-canvas');
+  private active = false;
+
+  constructor(private deps: EditorDeps) {
+    this.bindUi();
+  }
+
+  // ---------------------------------------------------------------- ouverture / fermeture
+
+  /** Ouvre un morceau existant (copie de travail) ou un morceau vide (song = null). */
+  open(song: Song | null) {
+    this.source = song;
+    this.bpm = song?.bpm || 90;
+    this.beatsPerBar = song?.beatsPerBar || 4;
+    const spb = 60 / this.bpm;
+    this.nextId = 1;
+    this.notes = (song?.notes ?? []).map((n) => ({
+      id: this.nextId++,
+      midi: n.midi,
+      start: Math.round((n.time / spb) * 1000) / 1000,
+      len: Math.max(0.05, Math.round((n.dur / spb) * 1000) / 1000),
+      hand: n.hand,
+    }));
+    this.selected.clear();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.dirty = false;
+    this.playhead = 0;
+    this.scrollX = 0;
+    this.stepInput = false; // jamais active par surprise à l'ouverture
+    $<HTMLInputElement>('ed-title').value = song ? (song.source === 'builtin' ? `${song.title} (ma version)` : song.title) : '';
+    $<HTMLInputElement>('ed-bpm').value = String(this.bpm);
+    $<HTMLSelectElement>('ed-meter').value = String(this.beatsPerBar);
+    this.active = true;
+    this.unsubNote = this.deps.input.onNote((m, on, v) => this.onPianoNote(m, on, v));
+    this.syncUi();
+    requestAnimationFrame(() => {
+      this.centerOnNotes();
+      this.loop();
+    });
+  }
+
+  close() {
+    this.stop();
+    this.active = false;
+    cancelAnimationFrame(this.raf);
+    this.unsubNote?.();
+    this.unsubNote = null;
+  }
+
+  /** Demande confirmation s'il y a des changements non enregistrés. */
+  canLeave(): boolean {
+    return !this.dirty || confirm('Quitter sans enregistrer les modifications ?');
+  }
+
+  // ---------------------------------------------------------------- géométrie
+
+  private get W() { return this.canvas.clientWidth; }
+  private get H() { return this.canvas.clientHeight; }
+  private xOf(beat: number) { return KB_W + (beat - this.scrollX) * this.pxPerBeat; }
+  private beatAt(x: number) { return this.scrollX + (x - KB_W) / this.pxPerBeat; }
+  private yOf(midi: number) { return RULER_H + (HI - midi) * this.rowH - this.scrollY; }
+  private midiAt(y: number) { return HI - Math.floor((y - RULER_H + this.scrollY) / this.rowH); }
+  private snapBeat(b: number) { return Math.max(0, Math.round(b / this.snap) * this.snap); }
+  private floorSnap(b: number) { return Math.max(0, Math.floor(b / this.snap + 1e-6) * this.snap); }
+  private maxScrollY() { return Math.max(0, (HI - LO + 1) * this.rowH - (this.H - RULER_H)); }
+  private clampScroll() {
+    this.scrollX = Math.max(0, this.scrollX);
+    this.scrollY = Math.max(0, Math.min(this.maxScrollY(), this.scrollY));
+  }
+
+  /** Montre la zone où se trouvent les notes (ou le Do central pour un morceau vide). */
+  private centerOnNotes() {
+    const mids = this.notes.map((n) => n.midi).sort((a, b) => a - b);
+    const mid = mids.length ? mids[Math.floor(mids.length / 2)] : 60;
+    this.scrollY = (HI - mid) * this.rowH - (this.H - RULER_H) / 2;
+    this.clampScroll();
+  }
+
+  private noteAt(x: number, y: number): { note: ENote; edge: boolean } | null {
+    for (let i = this.notes.length - 1; i >= 0; i--) {
+      const n = this.notes[i];
+      const x0 = this.xOf(n.start);
+      const x1 = this.xOf(n.start + n.len);
+      const y0 = this.yOf(n.midi);
+      if (x >= x0 && x <= x1 && y >= y0 && y < y0 + this.rowH) {
+        return { note: n, edge: x1 - x <= Math.min(8, (x1 - x0) / 3) };
+      }
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- historique
+
+  private snapshot() {
+    return JSON.stringify(this.notes);
+  }
+
+  /** À appeler avant chaque modification. */
+  private checkpoint() {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > 200) this.undoStack.shift();
+    this.redoStack = [];
+    this.dirty = true;
+  }
+
+  private restore(state: string) {
+    this.notes = JSON.parse(state);
+    this.nextId = this.notes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+    for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
+    this.dirty = true;
+    this.syncUi();
+  }
+
+  undo() {
+    const s = this.undoStack.pop();
+    if (!s) return;
+    this.redoStack.push(this.snapshot());
+    this.restore(s);
+  }
+
+  redo() {
+    const s = this.redoStack.pop();
+    if (!s) return;
+    this.undoStack.push(this.snapshot());
+    this.restore(s);
+  }
+
+  // ---------------------------------------------------------------- édition
+
+  private handFor(midi: number): Hand {
+    return this.handMode === 'auto' ? (midi < 60 ? 'L' : 'R') : this.handMode;
+  }
+
+  private addNote(midi: number, start: number, len: number, hand = this.handFor(midi)): ENote {
+    const n = { id: this.nextId++, midi, start, len, hand };
+    this.notes.push(n);
+    return n;
+  }
+
+  private selectedNotes() {
+    return this.notes.filter((n) => this.selected.has(n.id));
+  }
+
+  deleteSelected() {
+    if (!this.selected.size) return;
+    this.checkpoint();
+    this.notes = this.notes.filter((n) => !this.selected.has(n.id));
+    this.selected.clear();
+    this.syncUi();
+  }
+
+  setSelectionHand(hand: Hand) {
+    const sel = this.selectedNotes();
+    if (!sel.length) return;
+    this.checkpoint();
+    for (const n of sel) n.hand = hand;
+    this.syncUi();
+  }
+
+  private nudge(dBeat: number, dMidi: number) {
+    const sel = this.selectedNotes();
+    if (!sel.length) return;
+    if (sel.some((n) => n.start + dBeat < -1e-6 || n.midi + dMidi < LO || n.midi + dMidi > HI)) return;
+    this.checkpoint();
+    for (const n of sel) {
+      n.start = Math.round((n.start + dBeat) * 1000) / 1000;
+      n.midi += dMidi;
+    }
+    if (dMidi && sel.length === 1) this.preview(sel[0].midi);
+    this.syncUi();
+  }
+
+  private copy() {
+    const sel = this.selectedNotes();
+    if (!sel.length) return;
+    const first = Math.min(...sel.map((n) => n.start));
+    this.clipboard = sel.map((n) => ({ ...n, start: n.start - first }));
+    this.deps.toast(`${sel.length} note${sel.length > 1 ? 's' : ''} copiée${sel.length > 1 ? 's' : ''}`);
+  }
+
+  /** Colle à la tête de lecture. */
+  private paste(at = this.playhead) {
+    if (!this.clipboard.length) return;
+    this.checkpoint();
+    this.selected.clear();
+    for (const c of this.clipboard) this.selected.add(this.addNote(c.midi, at + c.start, c.len, c.hand).id);
+    const end = Math.max(...this.clipboard.map((c) => c.start + c.len));
+    this.playhead = at + end;
+    this.syncUi();
+  }
+
+  /** Duplique la sélection juste après elle-même. */
+  private duplicate() {
+    const sel = this.selectedNotes();
+    if (!sel.length) return;
+    const first = Math.min(...sel.map((n) => n.start));
+    const end = Math.max(...sel.map((n) => n.start + n.len));
+    this.clipboard = sel.map((n) => ({ ...n, start: n.start - first }));
+    this.paste(this.snapBeat(end - first) + first > end ? this.snapBeat(end) : end);
+  }
+
+  private preview(midi: number) {
+    this.deps.out.unlock();
+    this.deps.out.noteOn(midi, 85, 0.35);
+  }
+
+  // ---------------------------------------------------------------- saisie au piano
+
+  private onPianoNote(midi: number, on: boolean, _vel: number) {
+    if (!this.active || !this.stepInput || !on || midi < LO || midi > HI) return;
+    const now = performance.now();
+    // plusieurs touches presque ensemble = un accord, à la même position
+    const chord = now - this.lastStep.at < 120;
+    if (!chord) this.checkpoint();
+    const start = chord ? this.lastStep.start : this.playhead;
+    const n = this.addNote(midi, start, this.snap);
+    if (!chord) {
+      this.selected.clear();
+      this.lastStep = { at: now, start };
+      this.playhead = start + this.snap;
+    }
+    this.selected.add(n.id);
+    this.lastStep.at = now;
+    this.followPlayhead();
+    this.syncUi();
+  }
+
+  private followPlayhead() {
+    const x = this.xOf(this.playhead);
+    if (x > this.W - 80) this.scrollX = this.playhead - (this.W - KB_W) / this.pxPerBeat + 4;
+    if (x < KB_W + 20) this.scrollX = Math.max(0, this.playhead - 2);
+  }
+
+  // ---------------------------------------------------------------- écoute
+
+  togglePlay() {
+    if (this.playing) this.stop();
+    else this.play();
+  }
+
+  private play() {
+    const spb = 60 / this.bpm;
+    const from = this.playhead;
+    const todo = this.notes.filter((n) => n.start >= from - 1e-6);
+    if (!todo.length) {
+      this.deps.toast('Aucune note à écouter après la tête de lecture.');
+      return;
+    }
+    this.deps.out.unlock();
+    const timers = todo.map((n) =>
+      window.setTimeout(() => this.deps.out.noteOn(n.midi, n.hand === 'R' ? 90 : 72, n.len * spb * 0.97), (n.start - from) * spb * 1000 + 30),
+    );
+    const end = Math.max(...todo.map((n) => n.start + n.len));
+    this.playing = { startBeat: from, t0: performance.now(), timers, end };
+    this.syncUi();
+  }
+
+  stop() {
+    if (!this.playing) return;
+    this.playing.timers.forEach((t) => clearTimeout(t));
+    this.playhead = this.playing.startBeat;
+    this.playing = null;
+    this.deps.out.allOff();
+    this.syncUi();
+  }
+
+  // ---------------------------------------------------------------- enregistrement
+
+  private toSong(): Song | null {
+    const title = $<HTMLInputElement>('ed-title').value.trim() || 'Mon morceau';
+    if (!this.notes.length) {
+      this.deps.toast('Ajoute au moins une note avant d’enregistrer.');
+      return null;
+    }
+    const spb = 60 / this.bpm;
+    const notes: Note[] = this.notes
+      .map((n) => ({ midi: n.midi, time: n.start * spb, dur: Math.max(0.05, n.len * spb * 0.97), hand: n.hand }))
+      .sort((a, b) => a.time - b.time || a.midi - b.midi);
+    // une chanson fournie avec l'app n'est jamais écrasée : on en fait une copie
+    const keepId = this.source && this.source.source !== 'builtin';
+    return {
+      id: keepId ? this.source!.id : `edit-${Date.now()}`,
+      title,
+      subtitle: this.source?.source === 'builtin' ? `Ma version de « ${this.source.title} »` : this.source?.subtitle ?? 'Créé dans l’éditeur',
+      level: estimateLevel(notes),
+      bpm: this.bpm,
+      beatsPerBar: this.beatsPerBar,
+      notes,
+      source: keepId ? this.source!.source : 'edit',
+      createdAt: this.source?.createdAt ?? Date.now(),
+    };
+  }
+
+  save(play: boolean) {
+    const song = this.toSong();
+    if (!song) return;
+    this.stop();
+    this.dirty = false;
+    this.source = song;
+    this.deps.onSave(song, play);
+  }
+
+  // ---------------------------------------------------------------- interface
+
+  private syncUi() {
+    document.querySelectorAll<HTMLButtonElement>('#ed-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.handMode));
+    document.querySelectorAll<HTMLButtonElement>('#ed-tool button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.tool));
+    $<HTMLInputElement>('ed-step').checked = this.stepInput;
+    $<HTMLSelectElement>('ed-snap').value = String(this.snap);
+    $('ed-play').textContent = this.playing ? '■ Arrêter' : '▶ Écouter';
+    const n = this.selected.size;
+    for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del']) $<HTMLButtonElement>(id).disabled = !n;
+    $<HTMLButtonElement>('ed-undo').disabled = !this.undoStack.length;
+    $<HTMLButtonElement>('ed-redo').disabled = !this.redoStack.length;
+    const end = this.notes.reduce((m, x) => Math.max(m, x.start + x.len), 0);
+    const bars = Math.ceil(end / this.beatsPerBar);
+    $('ed-status').textContent =
+      `${this.notes.length} note${this.notes.length > 1 ? 's' : ''} · ${bars} mesure${bars > 1 ? 's' : ''}` +
+      (n ? ` · ${n} sélectionnée${n > 1 ? 's' : ''}` : '') +
+      (this.dirty ? ' · modifications non enregistrées' : '');
+  }
+
+  private bindUi() {
+    const c = this.canvas;
+    document.querySelectorAll<HTMLButtonElement>('#ed-hand button').forEach((b) =>
+      b.addEventListener('click', () => { this.handMode = b.dataset.v as HandMode; this.syncUi(); }),
+    );
+    document.querySelectorAll<HTMLButtonElement>('#ed-tool button').forEach((b) =>
+      b.addEventListener('click', () => { this.tool = b.dataset.v as Tool; this.syncUi(); }),
+    );
+    $<HTMLInputElement>('ed-step').addEventListener('change', (e) => {
+      this.stepInput = (e.target as HTMLInputElement).checked;
+      if (this.stepInput) this.deps.toast('Joue sur le piano : les notes s’écrivent à la tête de lecture (ligne jaune).');
+      this.syncUi();
+    });
+    $<HTMLSelectElement>('ed-snap').addEventListener('change', (e) => { this.snap = Number((e.target as HTMLSelectElement).value); this.syncUi(); });
+    $<HTMLInputElement>('ed-bpm').addEventListener('change', (e) => {
+      const v = Math.round(Number((e.target as HTMLInputElement).value));
+      if (v >= 30 && v <= 240) { this.bpm = v; this.dirty = true; this.syncUi(); }
+      else (e.target as HTMLInputElement).value = String(this.bpm);
+    });
+    $<HTMLSelectElement>('ed-meter').addEventListener('change', (e) => { this.beatsPerBar = Number((e.target as HTMLSelectElement).value); this.dirty = true; this.syncUi(); });
+    $<HTMLInputElement>('ed-title').addEventListener('input', () => { this.dirty = true; this.syncUi(); });
+    $('ed-play').addEventListener('click', () => this.togglePlay());
+    $('ed-undo').addEventListener('click', () => this.undo());
+    $('ed-redo').addEventListener('click', () => this.redo());
+    $('ed-sel-r').addEventListener('click', () => this.setSelectionHand('R'));
+    $('ed-sel-l').addEventListener('click', () => this.setSelectionHand('L'));
+    $('ed-sel-del').addEventListener('click', () => this.deleteSelected());
+    $('ed-zoom-in').addEventListener('click', () => this.zoom(1.25));
+    $('ed-zoom-out').addEventListener('click', () => this.zoom(0.8));
+    $('ed-save').addEventListener('click', () => this.save(false));
+    $('ed-save-play').addEventListener('click', () => this.save(true));
+    // les boutons ne gardent pas le focus (sinon Espace les déclencherait)
+    document.querySelectorAll<HTMLElement>('#editor .ed-bar button, #editor .ed-bar select').forEach((el) =>
+      el.addEventListener('mouseup', () => el.blur()),
+    );
+
+    c.addEventListener('pointerdown', (e) => this.onDown(e));
+    c.addEventListener('pointermove', (e) => this.onMove(e));
+    c.addEventListener('pointerup', (e) => this.onUp(e));
+    c.addEventListener('pointerleave', () => { this.hover = null; });
+    c.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const r = c.getBoundingClientRect();
+      const hit = this.noteAt(e.clientX - r.left, e.clientY - r.top);
+      if (!hit) return;
+      this.checkpoint();
+      this.notes = this.notes.filter((n) => n !== hit.note);
+      this.selected.delete(hit.note.id);
+      this.syncUi();
+    });
+    c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    window.addEventListener('keydown', (e) => this.onKey(e));
+  }
+
+  private zoom(f: number, anchorX = KB_W + (this.W - KB_W) / 2) {
+    const b = this.beatAt(anchorX);
+    this.pxPerBeat = Math.max(12, Math.min(320, this.pxPerBeat * f));
+    this.scrollX = b - (anchorX - KB_W) / this.pxPerBeat;
+    this.clampScroll();
+  }
+
+  private onWheel(e: WheelEvent) {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      // pincement du pavé tactile ou Ctrl + molette : zoom
+      const r = this.canvas.getBoundingClientRect();
+      this.zoom(Math.exp(-e.deltaY * 0.01), e.clientX - r.left);
+      return;
+    }
+    const dx = e.shiftKey ? e.deltaY : e.deltaX;
+    const dy = e.shiftKey ? 0 : e.deltaY;
+    this.scrollX += dx / this.pxPerBeat;
+    this.scrollY += dy;
+    this.clampScroll();
+  }
+
+  private pos(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private onDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const { x, y } = this.pos(e);
+    this.canvas.setPointerCapture(e.pointerId);
+    if (y < RULER_H && x >= KB_W) {
+      this.playhead = this.snapBeat(this.beatAt(x));
+      this.drag = { kind: 'ruler' };
+      return;
+    }
+    if (x < KB_W) {
+      // clavier de gauche : écouter la note
+      this.preview(this.midiAt(y));
+      return;
+    }
+    const hit = this.noteAt(x, y);
+    if (hit) {
+      if (e.shiftKey) {
+        if (this.selected.has(hit.note.id)) this.selected.delete(hit.note.id);
+        else this.selected.add(hit.note.id);
+      } else if (!this.selected.has(hit.note.id)) {
+        this.selected.clear();
+        this.selected.add(hit.note.id);
+      }
+      this.checkpoint();
+      if (hit.edge) {
+        this.drag = { kind: 'resize', x0: x, orig: new Map(this.selectedNotes().map((n) => [n.id, n.len])) };
+      } else {
+        this.preview(hit.note.midi);
+        this.drag = {
+          kind: 'move', x0: x, y0: y, lead: hit.note, lastMidi: hit.note.midi,
+          orig: new Map(this.selectedNotes().map((n) => [n.id, { start: n.start, midi: n.midi }])),
+        };
+      }
+      this.syncUi();
+      return;
+    }
+    if (this.tool === 'pencil' && !e.shiftKey) {
+      // crayon : nouvelle note, que l'on peut allonger en glissant
+      const midi = this.midiAt(y);
+      if (midi < LO || midi > HI) return;
+      this.checkpoint();
+      const n = this.addNote(midi, this.floorSnap(this.beatAt(x)), this.lastLen);
+      this.selected.clear();
+      this.selected.add(n.id);
+      this.preview(midi);
+      this.drag = { kind: 'resize', x0: this.xOf(n.start + n.len), orig: new Map([[n.id, n.len]]) };
+      this.syncUi();
+      return;
+    }
+    // sélection par cadre
+    const base = e.shiftKey ? new Set(this.selected) : new Set<number>();
+    if (!e.shiftKey) this.selected.clear();
+    this.drag = { kind: 'band', x0: x, y0: y, x1: x, y1: y, base };
+    this.syncUi();
+  }
+
+  private onMove(e: PointerEvent) {
+    const { x, y } = this.pos(e);
+    const d = this.drag;
+    if (!d) {
+      const hit = x >= KB_W && y >= RULER_H ? this.noteAt(x, y) : null;
+      this.canvas.style.cursor = y < RULER_H ? 'col-resize' : x < KB_W ? 'pointer' : hit ? (hit.edge ? 'ew-resize' : 'grab') : this.tool === 'pencil' ? 'crosshair' : 'default';
+      this.hover = !hit && this.tool === 'pencil' && x >= KB_W && y >= RULER_H ? { beat: this.floorSnap(this.beatAt(x)), midi: this.midiAt(y) } : null;
+      return;
+    }
+    if (d.kind === 'ruler') {
+      this.playhead = this.snapBeat(this.beatAt(x));
+    } else if (d.kind === 'move') {
+      const dBeat = Math.round((x - d.x0) / this.pxPerBeat / this.snap) * this.snap;
+      const dMidi = Math.round(-(y - d.y0) / this.rowH);
+      const orig = [...d.orig.values()];
+      const minStart = Math.min(...orig.map((o) => o.start));
+      const okBeat = Math.max(dBeat, -minStart);
+      const okMidi = Math.max(LO - Math.min(...orig.map((o) => o.midi)), Math.min(HI - Math.max(...orig.map((o) => o.midi)), dMidi));
+      for (const n of this.selectedNotes()) {
+        const o = d.orig.get(n.id);
+        if (!o) continue;
+        n.start = Math.round((o.start + okBeat) * 1000) / 1000;
+        n.midi = o.midi + okMidi;
+      }
+      if (d.lead.midi !== d.lastMidi) {
+        d.lastMidi = d.lead.midi;
+        this.preview(d.lead.midi);
+      }
+    } else if (d.kind === 'resize') {
+      const dBeat = Math.round((x - d.x0) / this.pxPerBeat / this.snap) * this.snap;
+      for (const n of this.selectedNotes()) {
+        const o = d.orig.get(n.id);
+        if (o !== undefined) n.len = Math.max(this.snap / 2, Math.round((o + dBeat) * 1000) / 1000);
+      }
+    } else if (d.kind === 'band') {
+      d.x1 = x;
+      d.y1 = y;
+      const b0 = this.beatAt(Math.min(d.x0, x));
+      const b1 = this.beatAt(Math.max(d.x0, x));
+      const m0 = this.midiAt(Math.max(d.y0, y));
+      const m1 = this.midiAt(Math.min(d.y0, y));
+      this.selected = new Set(d.base);
+      for (const n of this.notes) if (n.start < b1 && n.start + n.len > b0 && n.midi >= m0 && n.midi <= m1) this.selected.add(n.id);
+    }
+  }
+
+  private onUp(e: PointerEvent) {
+    const d = this.drag;
+    this.drag = null;
+    try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* déjà relâché */ }
+    if (!d) return;
+    if (d.kind === 'resize' || d.kind === 'move') {
+      // rien n'a bougé : on retire l'étape d'annulation inutile
+      if (this.undoStack[this.undoStack.length - 1] === this.snapshot()) this.undoStack.pop();
+      if (d.kind === 'resize') {
+        const sel = this.selectedNotes();
+        if (sel.length === 1) this.lastLen = sel[0].len; // la prochaine note aura cette durée
+      }
+    }
+    this.syncUi();
+  }
+
+  private onKey(e: KeyboardEvent) {
+    if (!this.active) return;
+    const t = e.target as HTMLElement;
+    if (t && (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'checkbox' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+    if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
+    if (mod && k === 'a') { e.preventDefault(); this.selected = new Set(this.notes.map((n) => n.id)); this.syncUi(); return; }
+    if (mod && k === 'c') { e.preventDefault(); this.copy(); return; }
+    if (mod && k === 'v') { e.preventDefault(); this.paste(); return; }
+    if (mod && k === 'd') { e.preventDefault(); this.duplicate(); return; }
+    if (mod) return;
+    switch (e.key) {
+      case ' ': e.preventDefault(); this.togglePlay(); break;
+      case 'Delete': case 'Backspace': e.preventDefault(); this.deleteSelected(); break;
+      case 'Escape': this.selected.clear(); this.syncUi(); break;
+      case 'ArrowLeft': case 'ArrowRight': {
+        e.preventDefault();
+        const dir = e.key === 'ArrowLeft' ? -1 : 1;
+        if (this.selected.size) this.nudge(dir * this.snap, 0);
+        else { this.playhead = Math.max(0, this.playhead + dir * this.snap); this.followPlayhead(); }
+        break;
+      }
+      case 'ArrowUp': case 'ArrowDown':
+        e.preventDefault();
+        this.nudge(0, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 12 : 1));
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- dessin
+
+  private loop = () => {
+    if (!this.active) return;
+    this.raf = requestAnimationFrame(this.loop);
+    if (this.playing) {
+      const spb = 60 / this.bpm;
+      this.playhead = this.playing.startBeat + (performance.now() - this.playing.t0) / 1000 / spb;
+      this.followPlayhead();
+      if (this.playhead > this.playing.end + 0.5) this.stop();
+    }
+    this.draw();
+  };
+
+  private draw() {
+    const c = this.canvas;
+    const dpr = window.devicePixelRatio || 1;
+    const W = this.W;
+    const H = this.H;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+      this.clampScroll();
+    }
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#10142a';
+    ctx.fillRect(0, 0, W, H);
+
+    // lignes des notes (touches noires plus sombres, séparation à chaque Do)
+    const top = Math.max(LO, this.midiAt(H));
+    const bottom = Math.min(HI, this.midiAt(RULER_H));
+    for (let m = top; m <= bottom; m++) {
+      const y = this.yOf(m);
+      ctx.fillStyle = isBlack(m) ? '#0c1022' : m === 60 ? '#1b2346' : '#151a33';
+      ctx.fillRect(KB_W, y, W - KB_W, this.rowH);
+      if (m % 12 === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(KB_W, y + this.rowH - 1, W - KB_W, 1);
+      }
+    }
+
+    // grille : subdivisions, temps, mesures
+    const b0 = Math.floor(this.scrollX / this.snap) * this.snap;
+    const b1 = this.beatAt(W);
+    for (let b = b0; b <= b1; b = Math.round((b + this.snap) * 1000) / 1000) {
+      const x = Math.round(this.xOf(b)) + 0.5;
+      if (x < KB_W) continue;
+      const bar = Math.abs(b / this.beatsPerBar - Math.round(b / this.beatsPerBar)) < 1e-6;
+      const beat = Math.abs(b - Math.round(b)) < 1e-6;
+      ctx.strokeStyle = bar ? 'rgba(255,255,255,0.28)' : beat ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.04)';
+      ctx.beginPath();
+      ctx.moveTo(x, RULER_H);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+
+    // note fantôme sous le crayon
+    if (this.hover && !this.drag && this.hover.midi >= LO && this.hover.midi <= HI) {
+      const x0 = this.xOf(this.hover.beat);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(x0, this.yOf(this.hover.midi) + 1, this.lastLen * this.pxPerBeat, this.rowH - 2);
+    }
+
+    // notes
+    ctx.font = `600 ${Math.min(11, this.rowH - 3)}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    for (const n of this.notes) {
+      const x0 = this.xOf(n.start);
+      const w = n.len * this.pxPerBeat;
+      if (x0 + w < KB_W || x0 > W) continue;
+      const y = this.yOf(n.midi);
+      if (y + this.rowH < RULER_H || y > H) continue;
+      const sel = this.selected.has(n.id);
+      const col = COLORS[n.hand];
+      ctx.fillStyle = col.fill;
+      ctx.globalAlpha = sel ? 1 : 0.85;
+      roundRect(ctx, x0 + 0.5, y + 1, Math.max(3, w - 1), this.rowH - 2, 3);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = sel ? 2 : 1;
+      ctx.strokeStyle = sel ? '#ffffff' : col.edge;
+      ctx.stroke();
+      if (w > 26) {
+        ctx.fillStyle = '#0b0e1d';
+        ctx.fillText(frName(n.midi), x0 + 4, y + this.rowH / 2 + 0.5);
+      }
+    }
+
+    // cadre de sélection
+    const d = this.drag;
+    if (d && d.kind === 'band') {
+      ctx.fillStyle = 'rgba(108,124,255,0.15)';
+      ctx.strokeStyle = '#6c7cff';
+      ctx.lineWidth = 1;
+      ctx.fillRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+      ctx.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    }
+
+    // clavier de gauche
+    for (let m = top; m <= bottom; m++) {
+      const y = this.yOf(m);
+      ctx.fillStyle = isBlack(m) ? '#1b1e2e' : '#eef0fa';
+      ctx.fillRect(0, y, KB_W - 2, this.rowH - (isBlack(m) ? 0 : 1));
+      if (!isBlack(m)) {
+        ctx.fillStyle = m === 60 ? '#2563c9' : '#5b6185';
+        ctx.font = `${m % 12 === 0 ? 700 : 500} ${Math.min(10, this.rowH - 4)}px system-ui, sans-serif`;
+        ctx.fillText(m % 12 === 0 ? `${frName(m)}${octave(m)}` : frName(m), 6, y + this.rowH / 2);
+      }
+    }
+
+    // règle des mesures
+    ctx.fillStyle = '#1d2342';
+    ctx.fillRect(0, 0, W, RULER_H);
+    ctx.fillStyle = '#9aa1c7';
+    ctx.font = '600 11px system-ui, sans-serif';
+    for (let bar = Math.floor(this.scrollX / this.beatsPerBar); bar * this.beatsPerBar <= b1; bar++) {
+      const x = this.xOf(bar * this.beatsPerBar);
+      if (x < KB_W - 1) continue;
+      ctx.fillRect(Math.round(x), RULER_H - 8, 1, 8);
+      ctx.fillText(String(bar + 1), x + 4, RULER_H / 2);
+    }
+    ctx.fillStyle = '#9aa1c7';
+    ctx.fillText('Mesure', 8, RULER_H / 2);
+
+    // tête de lecture
+    const px = this.xOf(this.playhead);
+    if (px >= KB_W) {
+      ctx.fillStyle = '#ffd34d';
+      ctx.fillRect(Math.round(px) - 1, 0, 2, H);
+      ctx.beginPath();
+      ctx.moveTo(px - 6, 0);
+      ctx.lineTo(px + 6, 0);
+      ctx.lineTo(px, 8);
+      ctx.fill();
+    }
+  }
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}

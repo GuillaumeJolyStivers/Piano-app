@@ -7,6 +7,7 @@ import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUser
 import { SOUNDS, Synth, type SoundId } from './synth';
 import { AppOutput } from './output';
 import { conversionEnded, conversionStarted, releaseModels } from './models';
+import { Editor } from './editor';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -86,6 +87,16 @@ function songCard(song: Song, removable: boolean): HTMLElement {
   card.querySelector('.song-title')!.textContent = song.title;
   card.querySelector('.song-sub')!.textContent = song.subtitle ?? '';
   card.addEventListener('click', () => openGame(song));
+
+  const edit = document.createElement('span');
+  edit.className = 'edit' + (removable ? '' : ' alone');
+  edit.title = removable ? 'Modifier' : 'Modifier (une copie sera créée)';
+  edit.textContent = '✏️';
+  edit.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openEditor(song);
+  });
+  card.appendChild(edit);
 
   if (removable) {
     const del = document.createElement('span');
@@ -354,10 +365,49 @@ $('convert-form').addEventListener('submit', async (e) => {
 
 // ---------------- Jeu ----------------
 
-function show(screen: 'library' | 'game') {
+function show(screen: 'library' | 'game' | 'editor') {
   $('library').classList.toggle('active', screen === 'library');
   $('game').classList.toggle('active', screen === 'game');
+  $('editor').classList.toggle('active', screen === 'editor');
 }
+
+// ---------------- Éditeur ----------------
+
+const editor = new Editor({
+  input,
+  out: appOut,
+  toast,
+  onSave: (song, play) => {
+    const i = userSongs.findIndex((s) => s.id === song.id);
+    if (i >= 0) userSongs[i] = song;
+    else userSongs = [song, ...userSongs];
+    if (!saveUserSongs(userSongs)) toast("Le morceau n'a pas pu être sauvegardé (espace plein ?)");
+    else toast(`« ${song.title} » est enregistré.`);
+    renderLibrary();
+    if (play) {
+      editor.close();
+      openGame(song);
+    }
+  },
+  onClose: () => {},
+});
+
+function openEditor(song: Song | null) {
+  game?.destroy();
+  game = null;
+  void releaseModels();
+  show('editor');
+  editor.open(song);
+}
+
+$('create-song').addEventListener('click', () => openEditor(null));
+$('edit-current').addEventListener('click', () => current && openEditor(current));
+$('ed-back').addEventListener('click', () => {
+  if (!editor.canLeave()) return;
+  editor.close();
+  show('library');
+  renderLibrary();
+});
 
 let demo = false; // mode écoute (lecture automatique)
 

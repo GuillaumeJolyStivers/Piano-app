@@ -25,6 +25,10 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   Elles servent à l'accompagnement et, si on le souhaite, aux notes jouées (en baissant le volume du piano).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
 - **Chansons de départ** du niveau 1 au niveau 4.
+- **Éditeur de morceaux** (« piano roll ») : corriger un morceau converti ou en écrire un de zéro.
+  Crayon pour ajouter, glisser pour déplacer ou allonger, sélection par cadre, copier/coller/dupliquer,
+  annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture, et saisie au piano
+  (les notes et accords joués s'écrivent à la tête de lecture). Les chansons fournies sont modifiées en copie.
 - **Import de fichiers MIDI** (séparation automatique des deux mains).
 - **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
   suivie d'une analyse musicale : nettoyage des harmoniques et des notes fragmentées,

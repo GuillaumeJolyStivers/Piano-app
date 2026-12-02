@@ -24,6 +24,7 @@
               🎵 Convertir un MP3…
               <input id="audio-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg" hidden />
             </label>
+            <button type="button" id="create-song" class="btn">✏️ Créer un morceau</button>
             <label class="btn">
               📄 Importer un fichier MIDI…
               <input id="midi-file" type="file" accept=".mid,.midi,audio/midi" hidden />
@@ -57,6 +58,7 @@
     <section id="game" class="screen">
       <header class="game-bar">
         <button id="back" class="btn small">← Retour</button>
+        <button id="edit-current" class="btn small">✏️ Modifier</button>
         <div class="title-wrap">
           <div id="game-title" class="game-title"></div>
           <div class="progress"><div id="progress-fill"></div></div>
@@ -129,6 +131,58 @@
         </div>
         <div id="waiting-tip" class="waiting-tip hidden">La musique t'attend : joue la note qui clignote</div>
       </div>
+    </section>
+
+    <!-- Éditeur -->
+    <section id="editor" class="screen">
+      <header class="game-bar">
+        <button id="ed-back" class="btn small">← Retour</button>
+        <input id="ed-title" class="ed-title" placeholder="Titre du morceau" maxlength="80" />
+        <span id="ed-status" class="muted ed-status"></span>
+        <button id="ed-save" class="btn small">💾 Enregistrer</button>
+        <button id="ed-save-play" class="btn small primary">▶ Enregistrer et jouer</button>
+      </header>
+      <div class="controls ed-bar">
+        <div class="seg" id="ed-tool" role="group" aria-label="Outil">
+          <button data-v="pencil" title="Cliquer pour ajouter une note, glisser pour l'allonger">✏️ Crayon</button>
+          <button data-v="select" title="Glisser pour encadrer plusieurs notes">⬚ Sélection</button>
+        </div>
+        <div class="seg" id="ed-hand" role="group" aria-label="Main des nouvelles notes">
+          <button data-v="auto" title="Main gauche sous le Do central, main droite au-dessus">Auto</button>
+          <button data-v="L">Main gauche</button>
+          <button data-v="R">Main droite</button>
+        </div>
+        <label class="sound">Grille <select id="ed-snap">
+          <option value="1">Noire (1 temps)</option>
+          <option value="0.5">Croche (½)</option>
+          <option value="0.25">Double croche (¼)</option>
+        </select></label>
+        <label class="sound">Tempo <input id="ed-bpm" type="number" min="30" max="240" class="ed-num" /> BPM</label>
+        <label class="sound">Mesure <select id="ed-meter">
+          <option value="2">2 temps</option><option value="3">3 temps</option><option value="4">4 temps</option><option value="6">6 temps</option>
+        </select></label>
+        <label class="toggle" title="Les notes jouées sur le piano s'écrivent à la tête de lecture"><input type="checkbox" id="ed-step" /> 🎹 Saisie au piano</label>
+        <button id="ed-play" class="btn small">▶ Écouter</button>
+        <span class="ed-group">
+          <button id="ed-undo" class="btn small" title="Annuler (Cmd+Z)">↶</button>
+          <button id="ed-redo" class="btn small" title="Rétablir (Cmd+Maj+Z)">↷</button>
+          <button id="ed-zoom-out" class="btn small" title="Dézoomer">−</button>
+          <button id="ed-zoom-in" class="btn small" title="Zoomer">+</button>
+        </span>
+        <span class="ed-group">
+          <span class="muted">Sélection :</span>
+          <button id="ed-sel-l" class="btn small">→ Main gauche</button>
+          <button id="ed-sel-r" class="btn small">→ Main droite</button>
+          <button id="ed-sel-del" class="btn small">🗑 Supprimer</button>
+        </span>
+      </div>
+      <div class="stage"><canvas id="ed-canvas"></canvas></div>
+      <p class="ed-help muted">
+        Clic : ajouter · glisser une note : déplacer · bord droit : allonger · clic droit : supprimer ·
+        clic sur la règle : tête de lecture · <kbd>Espace</kbd> écouter · flèches : déplacer la sélection
+        (<kbd>Maj</kbd> + ↑↓ : octave) · <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd> copier, coller, dupliquer ·
+        <kbd>Cmd</kbd>+<kbd>Z</kbd> annuler · pincer ou <kbd>Cmd</kbd> + molette : zoom
+      </p>
     </section>
 
     <!-- Conversion audio -->
