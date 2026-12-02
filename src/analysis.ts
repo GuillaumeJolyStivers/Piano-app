@@ -11,7 +11,8 @@
  * 6. arrangement selon la difficulté, avec transposition facultative dans une tonalité facile
  */
 import { noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch/esm/toMidi.js';
-import { estimateTempo, type Difficulty, type RawNote } from './arrange';
+import type { Difficulty, RawNote } from './arrange';
+import { averageBpm, estimateTempo, makeWarp, trackBeats } from './tempo';
 import type { Hand, Note } from './types';
 
 const FR = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
@@ -38,6 +39,8 @@ export interface Analysis {
   duration: number;
   /** Instant d'un premier temps de mesure (les mesures sont tous les 4 temps à partir d'ici) */
   downbeat: number;
+  /** Retour du temps musical (régulier) au temps de l'enregistrement */
+  toAudio?: (t: number) => number;
   /** Mélodie et basse venant de pistes séparées (séparation des instruments), si disponibles */
   melodySrc?: RawNote[];
   bassSrc?: RawNote[];
@@ -301,6 +304,23 @@ export interface StemNotes {
   bass?: RawNote[];
 }
 
+/** Part du temps couverte par les notes franches d'une piste, rapportée à celle du mélange. */
+export function stemShare(stem: RawNote[], mix: RawNote[]): number {
+  const cover = (ns: RawNote[]) => {
+    const iv = ns.filter((n) => (n.amp ?? 1) >= 0.5 && n.dur >= 0.12).map((n) => [n.time, n.time + n.dur]).sort((a, b) => a[0] - b[0]);
+    let tot = 0;
+    let cs = -1;
+    let ce = -1;
+    for (const [a, b] of iv) {
+      if (a > ce) { tot += Math.max(0, ce - cs); cs = a; ce = b; }
+      else ce = Math.max(ce, b);
+    }
+    return tot + Math.max(0, ce - cs);
+  };
+  const m = cover(mix);
+  return m > 0 ? cover(stem) / m : 0;
+}
+
 /**
  * Nettoyage d'une piste séparée : elle est propre (un seul instrument), donc on ne retire que les
  * notes vraiment très faibles, pour ne pas créer de trous.
@@ -321,7 +341,23 @@ export function stemSensitivity(base: number, stem: 'vocals' | 'bass'): number {
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
   let raw = dropQuiet(removeGhosts(mergeFragments(rawIn)));
   if (!raw.length) raw = rawIn;
-  const { bpm, offset } = estimateTempo(raw);
+  // tempo, suivi des temps, puis remise de toutes les notes à tempo constant
+  const est = estimateTempo(raw);
+  const beats = trackBeats(raw, est.bpm, est.offset);
+  const bpm = averageBpm(beats);
+  const warp = makeWarp(beats, bpm);
+  const spb = 60 / bpm;
+  const firstMusic = Math.min(0, ...[raw, stems.vocals ?? [], stems.bass ?? []].map((l) => (l.length ? warp.toMusic(l[0].time) : 0)));
+  const lead = Math.ceil(-firstMusic / spb) * spb; // décalage d'un nombre entier de temps
+  const toRegular = (ns: RawNote[]) =>
+    ns.map((n) => {
+      const t = warp.toMusic(n.time) + lead;
+      return { ...n, time: t, dur: Math.max(0.03, warp.toMusic(n.time + n.dur) + lead - t) };
+    });
+  raw = toRegular(raw).sort((a, b) => a.time - b.time);
+  if (stems.vocals) stems = { ...stems, vocals: toRegular(stems.vocals) };
+  if (stems.bass) stems = { ...stems, bass: toRegular(stems.bass) };
+  const offset = 0; // les temps tombent maintenant sur 0, spb, 2 spb…
   const key = detectKey(raw);
   // notes hors tonalité, courtes et faibles : probablement du bruit (batterie, harmoniques)
   const scale = scaleOf(key);
@@ -333,17 +369,18 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
   const chords = detectChords(raw, bpm, offset, key, duration);
   resolveRelative(key, chords);
   const downbeat = detectDownbeat(raw, chords, bpm, offset);
-  const result: Analysis = { raw, bpm, offset, key, chords, duration, downbeat };
+  const result: Analysis = { raw, bpm, offset, key, chords, duration, downbeat, toAudio: (t) => warp.toAudio(t - lead) };
 
-  // Pistes séparées : chant → mélodie, basse → main gauche (si elles contiennent assez de notes)
-  const minNotes = Math.max(8, duration / 6);
+  // Pistes séparées : chant → mélodie, basse → main gauche, seulement si elles sont fiables.
+  // Sur un morceau sans chant, la piste « chant » ne contient que des restes d'autres instruments :
+  // on la reconnaît à sa faible part de notes franches par rapport au mélange.
   if (stems.vocals) {
     const v = cleanStem(stems.vocals).filter((n) => n.midi >= 45);
-    if (v.length >= minNotes) result.melodySrc = v;
+    if (stemShare(v, raw) >= 0.3) result.melodySrc = v;
   }
   if (stems.bass) {
     const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
-    if (b.length >= minNotes) result.bassSrc = b;
+    if (stemShare(b, raw) >= 0.25) result.bassSrc = b;
   }
   return result;
 }

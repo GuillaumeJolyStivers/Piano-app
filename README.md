@@ -42,7 +42,8 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 - **Import de fichiers MIDI** (séparation automatique des deux mains).
 - **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
   suivie d'une analyse musicale : nettoyage des harmoniques et des notes fragmentées,
-  tonalité, tempo, premier temps de la mesure, accords, mélodie suivie de façon continue.
+  tonalité, tempo (affiné au centième et suivi temps par temps, même quand il varie), premier temps
+  de la mesure, accords, mélodie suivie de façon continue.
   Avant d'enregistrer, on choisit la difficulté (facile / moyen / complet), la transposition
   dans une tonalité facile et la sensibilité, et on écoute le résultat.
 - **Séparation des instruments** (option « qualité maximale ») : le modèle HTDemucs isole le chant,

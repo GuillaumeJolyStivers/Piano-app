@@ -11,55 +11,6 @@ export interface RawNote {
   onset?: number;
 }
 
-/** Estime le tempo (BPM) et la phase à partir des débuts de notes. */
-export function estimateTempo(notes: RawNote[]): { bpm: number; offset: number } {
-  if (notes.length < 8) return { bpm: 100, offset: 0 };
-  const res = 0.01; // 10 ms
-  const len = Math.ceil((notes[notes.length - 1].time + 1) / res);
-  const env = new Float32Array(len);
-  for (const n of notes) {
-    const i = Math.round(n.time / res);
-    if (i < len) env[i] += n.amp ?? 1;
-  }
-  // lissage léger
-  const sm = new Float32Array(len);
-  for (let i = 0; i < len; i++) {
-    let s = 0;
-    for (let k = -3; k <= 3; k++) s += env[i + k] ?? 0;
-    sm[i] = s;
-  }
-  let bestBpm = 100;
-  let bestScore = -1;
-  for (let bpm = 60; bpm <= 180; bpm += 0.5) {
-    const lag = 60 / bpm / res;
-    let s = 0;
-    for (const mult of [1, 2, 4]) {
-      const L = Math.round(lag * mult);
-      let acc = 0;
-      for (let i = 0; i + L < len; i += 2) acc += sm[i] * sm[i + L];
-      s += acc / mult;
-    }
-    // légère préférence pour les tempos "confortables"
-    s *= Math.exp(-Math.pow(Math.log2(bpm / 105), 2) * 1.2);
-    if (s > bestScore) { bestScore = s; bestBpm = bpm; }
-  }
-  // phase : décalage qui aligne le mieux les débuts de notes sur la grille
-  const beat = 60 / bestBpm;
-  let bestOff = 0;
-  let bestAlign = -1;
-  for (let k = 0; k < 40; k++) {
-    const off = (k / 40) * beat;
-    let a = 0;
-    for (const n of notes) {
-      const ph = ((n.time - off) / beat) % 1;
-      const d = Math.min(ph, 1 - ph);
-      a += (n.amp ?? 1) * Math.exp(-(d * d) / 0.005);
-    }
-    if (a > bestAlign) { bestAlign = a; bestOff = off; }
-  }
-  return { bpm: Math.round(bestBpm), offset: bestOff };
-}
-
 function groupByStart<T extends { time: number }>(notes: T[], tol = 0.03): T[][] {
   const groups: T[][] = [];
   for (const n of notes) {
