@@ -214,3 +214,15 @@ dialog .actions { justify-content: flex-end; margin-top: 16px; }
 }
 .demo-banner span { min-width: 0; }
 @media (max-width: 1000px) { .demo-banner { top: 64px; } }
+
+/* ---------- Conversion : résultat de l'analyse ---------- */
+.analysis-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.analysis-summary div { background: var(--panel-2); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.analysis-summary b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+.analysis-summary span { font-size: 12px; color: var(--muted); }
+.analysis-summary .chords { grid-column: 1 / -1; }
+dialog label.check { display: flex; gap: 8px; align-items: flex-start; line-height: 1.4; }
+dialog label.check input { margin-top: 3px; accent-color: var(--accent); }
+dialog label.range { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.small { font-size: 13px; }

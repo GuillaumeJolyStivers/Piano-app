@@ -139,6 +139,71 @@ $<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
 const dialog = $<HTMLDialogElement>('convert-dialog');
 let pendingAudio: File | null = null;
 let converting = false;
+let analysisResult: import('./convert').AudioAnalysis | null = null;
+let previewSong: Song | null = null;
+const previewTimers: number[] = [];
+
+function stopPreview() {
+  previewTimers.splice(0).forEach((t) => clearTimeout(t));
+  synth.allOff();
+  $('convert-listen').textContent = '▶ Écouter le résultat';
+}
+
+function convertChoice() {
+  return {
+    diff: (document.querySelector('input[name="diff"]:checked') as HTMLInputElement).value as Difficulty,
+    easyKey: $<HTMLInputElement>('convert-easykey').checked,
+    title: $<HTMLInputElement>('convert-title').value.trim() || 'Mon morceau',
+  };
+}
+
+/** Recalcule l'arrangement (instantané) à partir de l'analyse et affiche le résumé. */
+async function refreshArrangement() {
+  if (!analysisResult) return;
+  stopPreview();
+  const { songFromAnalysis } = await import('./convert');
+  const { keyName, chordName, easyShift } = await import('./analysis');
+  const a = analysisResult.analysis;
+  const { diff, easyKey, title } = convertChoice();
+  try {
+    previewSong = songFromAnalysis(a, title, diff, easyKey);
+    $('convert-error').classList.add('hidden');
+  } catch (err) {
+    previewSong = null;
+    $('convert-error').textContent = (err as Error).message;
+    $('convert-error').classList.remove('hidden');
+  }
+  const shift = easyShift(a.key);
+  const seq: string[] = [];
+  for (const c of a.chords) {
+    const n = chordName({ root: (c.root + (easyKey ? shift : 0) + 12) % 12, minor: c.minor });
+    if (seq[seq.length - 1] !== n) seq.push(n);
+  }
+  const summary = $('analysis-summary');
+  summary.innerHTML = '';
+  const tile = (label: string, value: string, cls = '') => {
+    const d = document.createElement('div');
+    if (cls) d.className = cls;
+    const b = document.createElement('b');
+    b.textContent = value;
+    const sp = document.createElement('span');
+    sp.textContent = label;
+    d.append(b, sp);
+    summary.append(d);
+  };
+  tile('Tonalité', easyKey && shift ? keyName(a.key, shift) : keyName(a.key));
+  tile('Tempo', `${a.bpm} BPM`);
+  tile('Durée', fmtTime(a.duration));
+  tile('Accords', seq.slice(0, 16).join(' · ') + (seq.length > 16 ? ' …' : ''), 'chords');
+  $('easykey-info').textContent = shift
+    ? `(${keyName(a.key)} → ${keyName(a.key, shift)})`
+    : '(déjà dans une tonalité facile)';
+  if (previewSong) {
+    const hands = new Set(previewSong.notes.map((n) => n.hand));
+    $('arrangement-info').textContent =
+      `${previewSong.notes.length} notes · ${hands.size === 2 ? 'deux mains' : 'main droite'} · niveau ${previewSong.level}`;
+  }
+}
 
 $<HTMLInputElement>('audio-file').addEventListener('change', (e) => {
   const inp = e.target as HTMLInputElement;
@@ -146,48 +211,96 @@ $<HTMLInputElement>('audio-file').addEventListener('change', (e) => {
   inp.value = '';
   if (!file) return;
   pendingAudio = file;
+  analysisResult = null;
+  previewSong = null;
   $('convert-file').textContent = file.name;
   $<HTMLInputElement>('convert-title').value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
-  $('convert-progress').classList.add('hidden');
-  $('convert-error').classList.add('hidden');
+  ['convert-progress', 'convert-error', 'convert-step2'].forEach((id) => $(id).classList.add('hidden'));
+  $('convert-step1').classList.remove('hidden');
+  $<HTMLInputElement>('convert-sens').value = '0.5';
+  $('convert-go').textContent = 'Analyser';
   $<HTMLButtonElement>('convert-go').disabled = false;
   dialog.showModal();
 });
 
 $('convert-cancel').addEventListener('click', () => {
-  if (!converting) dialog.close();
+  if (converting) return;
+  stopPreview();
+  dialog.close();
 });
 dialog.addEventListener('cancel', (e) => {
   if (converting) e.preventDefault();
+  else stopPreview();
+});
+
+document.querySelectorAll<HTMLInputElement>('input[name="diff"]').forEach((r) => r.addEventListener('change', () => void refreshArrangement()));
+$('convert-easykey').addEventListener('change', () => void refreshArrangement());
+$('convert-sens').addEventListener('change', async (e) => {
+  if (!analysisResult) return;
+  const { reanalyze } = await import('./convert');
+  try {
+    analysisResult = reanalyze(analysisResult, Number((e.target as HTMLInputElement).value));
+  } catch (err) {
+    $('convert-error').textContent = (err as Error).message;
+    $('convert-error').classList.remove('hidden');
+    return;
+  }
+  void refreshArrangement();
+});
+
+$('convert-listen').addEventListener('click', () => {
+  if (previewTimers.length) return stopPreview();
+  if (!previewSong) return;
+  synth.unlock();
+  $('convert-listen').textContent = '■ Arrêter';
+  const notes = previewSong.notes.filter((n) => n.time < 40);
+  for (const n of notes) {
+    previewTimers.push(window.setTimeout(() => synth.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
+  }
+  const end = notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
+  previewTimers.push(window.setTimeout(stopPreview, end * 1000 + 600));
 });
 
 $('convert-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!pendingAudio || converting) return;
-  const title = $<HTMLInputElement>('convert-title').value.trim() || 'Mon morceau';
-  const diff = (document.querySelector('input[name="diff"]:checked') as HTMLInputElement).value as Difficulty;
+
+  // Étape 2 : enregistrer le morceau arrangé
+  if (analysisResult) {
+    await refreshArrangement();
+    if (!previewSong) return;
+    stopPreview();
+    addUserSong({ ...previewSong, id: `audio-${Date.now()}` });
+    dialog.close();
+    toast(`« ${previewSong.title} » est prêt à être joué !`);
+    return;
+  }
+
+  // Étape 1 : analyse par l'IA
   converting = true;
   $<HTMLButtonElement>('convert-go').disabled = true;
   $<HTMLButtonElement>('convert-cancel').disabled = true;
   $('convert-progress').classList.remove('hidden');
   $('convert-error').classList.add('hidden');
   try {
-    const { convertAudio } = await import('./convert');
-    const song = await convertAudio(pendingAudio, title, diff, (stage, pct) => {
+    const { analyzeAudio } = await import('./convert');
+    analysisResult = await analyzeAudio(pendingAudio, (stage, pct) => {
       $('convert-stage').textContent = `${stage} ${Math.round(pct * 100)}%`;
       $('convert-fill').style.width = `${pct * 100}%`;
     });
-    addUserSong(song);
-    dialog.close();
-    toast(`« ${song.title} » est prêt à être joué !`);
+    $('convert-progress').classList.add('hidden');
+    $('convert-step1').classList.add('hidden');
+    $('convert-step2').classList.remove('hidden');
+    $('convert-go').textContent = 'Enregistrer';
+    await refreshArrangement();
   } catch (err) {
     console.error(err);
     const el = $('convert-error');
     el.textContent = (err as Error).message || 'La conversion a échoué.';
     el.classList.remove('hidden');
-    $<HTMLButtonElement>('convert-go').disabled = false;
   } finally {
     converting = false;
+    $<HTMLButtonElement>('convert-go').disabled = false;
     $<HTMLButtonElement>('convert-cancel').disabled = false;
   }
 });

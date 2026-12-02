@@ -22,7 +22,10 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 - **Chansons de départ** du niveau 1 au niveau 4.
 - **Import de fichiers MIDI** (séparation automatique des deux mains).
 - **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
-  puis nettoyage et arrangement en 3 difficultés (facile / moyen / complet).
+  suivie d'une analyse musicale : nettoyage des harmoniques et des notes fragmentées,
+  tonalité, tempo, premier temps de la mesure, accords, mélodie suivie de façon continue.
+  Avant d'enregistrer, on choisit la difficulté (facile / moyen / complet), la transposition
+  dans une tonalité facile et la sensibilité, et on écoute le résultat.
 
 ## Utilisation
 

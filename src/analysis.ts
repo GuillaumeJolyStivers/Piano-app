@@ -1,0 +1,554 @@
+/**
+ * Analyse musicale d'une transcription audio, puis arrangement jouable pour le piano.
+ * Module pur (sans navigateur) pour pouvoir être testé et mesuré.
+ *
+ * Étapes :
+ * 1. notes brutes de l'IA → nettoyage (harmoniques fantômes, notes trop faibles)
+ * 2. tempo et grille de temps
+ * 3. tonalité (profils de Krumhansl-Schmuckler)
+ * 4. accords, deux temps par deux temps, lissés
+ * 5. mélodie suivie de façon continue (programmation dynamique)
+ * 6. arrangement selon la difficulté, avec transposition facultative dans une tonalité facile
+ */
+import { noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch/esm/toMidi.js';
+import { estimateTempo, type Difficulty, type RawNote } from './arrange';
+import type { Hand, Note } from './types';
+
+const FR = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+
+export interface Key {
+  tonic: number; // classe de hauteur 0..11
+  minor: boolean;
+  confidence: number; // 0..1
+}
+
+export interface Chord {
+  root: number;
+  minor: boolean;
+  start: number; // secondes
+  end: number;
+}
+
+export interface Analysis {
+  raw: RawNote[];
+  bpm: number;
+  offset: number;
+  key: Key;
+  chords: Chord[];
+  duration: number;
+  /** Instant d'un premier temps de mesure (les mesures sont tous les 4 temps à partir d'ici) */
+  downbeat: number;
+  /** Mélodie et basse venant de pistes séparées (séparation des instruments), si disponibles */
+  melodySrc?: RawNote[];
+  bassSrc?: RawNote[];
+}
+
+export interface ArrangeOptions {
+  difficulty: Difficulty;
+  easyKey: boolean;
+}
+
+export interface Arrangement {
+  notes: Note[];
+  transpose: number;
+}
+
+export const keyName = (k: Key, shift = 0) => `${FR[(k.tonic + shift + 120) % 12]} ${k.minor ? 'mineur' : 'majeur'}`;
+export const chordName = (c: { root: number; minor: boolean }) => `${FR[c.root]}${c.minor ? 'm' : ''}`;
+
+// ---------------------------------------------------------------------------
+// 1. Notes brutes
+// ---------------------------------------------------------------------------
+
+/** Sortie du modèle → notes, avec un seuil réglable (sensibilité). */
+export function notesFromModel(frames: number[][], onsets: number[][], sensitivity = 0.5): RawNote[] {
+  // sensibilité 0 = strict (peu de notes), 1 = sensible (beaucoup de notes)
+  const onsetThresh = 0.65 - sensitivity * 0.3;
+  const frameThresh = 0.4 - sensitivity * 0.15;
+  const evs = outputToNotesPoly(frames, onsets, onsetThresh, frameThresh, 11, true);
+  const timed = noteFramesToTime(evs);
+  // force d'attaque lue directement à la trame de début (pas de conversion temps → trame)
+  const attack = (frame: number, midi: number) => {
+    let o = 0;
+    for (let k = -2; k <= 2; k++) o = Math.max(o, onsets[frame + k]?.[midi - 21] ?? 0);
+    return o;
+  };
+  return timed
+    .map((e, i) => ({
+      midi: e.pitchMidi,
+      time: e.startTimeSeconds,
+      dur: e.durationSeconds,
+      amp: e.amplitude,
+      onset: attack(evs[i].startFrame, e.pitchMidi),
+    }))
+    .filter((e) => e.midi >= 28 && e.midi <= 100)
+    .sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+/**
+ * Retire les harmoniques « fantômes » : l'IA entend souvent l'octave (ou la quinte de l'octave)
+ * au-dessus d'une note forte. Une note est retirée si une note plus grave d'une octave, d'une
+ * douzième ou de deux octaves démarre en même temps et est au moins aussi forte.
+ */
+export function removeGhosts(raw: RawNote[]): RawNote[] {
+  const sorted = [...raw].sort((a, b) => a.time - b.time);
+  const ghost = new Set<RawNote>();
+  for (let i = 0; i < sorted.length; i++) {
+    const n = sorted[i];
+    for (let j = i - 1; j >= 0 && n.time - sorted[j].time < 0.07; j--) check(n, sorted[j]);
+    for (let j = i + 1; j < sorted.length && sorted[j].time - n.time < 0.07; j++) check(n, sorted[j]);
+  }
+  function check(n: RawNote, m: RawNote) {
+    const d = n.midi - m.midi;
+    // une harmonique est nettement plus faible que sa fondamentale
+    const ratio = d === 12 ? 0.85 : 0.7;
+    if ((d === 12 || d === 19 || d === 24) && (n.amp ?? 1) < (m.amp ?? 1) * ratio && m.dur >= n.dur * 0.5) ghost.add(n);
+  }
+  return sorted.filter((n) => !ghost.has(n));
+}
+
+/**
+ * Recolle les fragments d'une même note : avec du vibrato (voix, violon…), l'IA coupe souvent une
+ * note tenue en plusieurs morceaux qui se touchent. Deux morceaux de même hauteur sans silence
+ * entre eux, et sans nouvelle attaque plus forte, redeviennent une seule note.
+ */
+export function mergeFragments(raw: RawNote[]): RawNote[] {
+  const byPitch = new Map<number, RawNote[]>();
+  for (const n of raw) {
+    const l = byPitch.get(n.midi) ?? [];
+    l.push({ ...n });
+    byPitch.set(n.midi, l);
+  }
+  const out: RawNote[] = [];
+  for (const list of byPitch.values()) {
+    list.sort((a, b) => a.time - b.time);
+    let cur = list[0];
+    for (let i = 1; i < list.length; i++) {
+      const n = list[i];
+      const gap = n.time - (cur.time + cur.dur);
+      // attaque faible = suite de la même note ; attaque forte = note rejouée
+      const weakAttack = n.onset !== undefined ? n.onset < 0.78 : (n.amp ?? 1) <= (cur.amp ?? 1) * 1.08;
+      if (gap < 0.035 && weakAttack) {
+        cur.dur = Math.max(cur.dur, n.time + n.dur - cur.time);
+        cur.amp = Math.max(cur.amp ?? 1, n.amp ?? 1);
+      } else {
+        out.push(cur);
+        cur = n;
+      }
+    }
+    out.push(cur);
+  }
+  return out.sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+function dropQuiet(raw: RawNote[]): RawNote[] {
+  if (raw.length < 10) return raw;
+  const amps = raw.map((r) => r.amp ?? 0).sort((a, b) => a - b);
+  const floor = amps[Math.floor(amps.length * 0.2)] * 0.9;
+  return raw.filter((r) => (r.amp ?? 0) >= floor && r.dur >= 0.06);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Tonalité
+// ---------------------------------------------------------------------------
+
+const KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+function chroma(notes: RawNote[], weightBass = false): number[] {
+  const c = new Array(12).fill(0);
+  for (const n of notes) {
+    const w = Math.min(n.dur, 2) * (n.amp ?? 1) * (weightBass && n.midi < 55 ? 1.5 : 1);
+    c[((n.midi % 12) + 12) % 12] += w;
+  }
+  return c;
+}
+
+function pearson(a: number[], b: number[]): number {
+  const ma = a.reduce((s, x) => s + x, 0) / a.length;
+  const mb = b.reduce((s, x) => s + x, 0) / b.length;
+  let num = 0;
+  let da = 0;
+  let db = 0;
+  for (let i = 0; i < a.length; i++) {
+    num += (a[i] - ma) * (b[i] - mb);
+    da += (a[i] - ma) ** 2;
+    db += (b[i] - mb) ** 2;
+  }
+  return da && db ? num / Math.sqrt(da * db) : 0;
+}
+
+export function detectKey(notes: RawNote[]): Key {
+  const c = chroma(notes, true);
+  let best: Key = { tonic: 0, minor: false, confidence: 0 };
+  let bestR = -2;
+  let second = -2;
+  for (let t = 0; t < 12; t++) {
+    for (const minor of [false, true]) {
+      const prof = minor ? KS_MINOR : KS_MAJOR;
+      const rot = c.map((_, i) => c[(i + t) % 12]);
+      const r = pearson(rot, prof);
+      if (r > bestR) { second = bestR; bestR = r; best = { tonic: t, minor, confidence: 0 }; }
+      else if (r > second) second = r;
+    }
+  }
+  best.confidence = Math.max(0, Math.min(1, (bestR - Math.max(0, second)) * 4 + bestR * 0.5));
+  return best;
+}
+
+export function scaleOf(k: Key): Set<number> {
+  const steps = k.minor ? [0, 2, 3, 5, 7, 8, 10, 11] : [0, 2, 4, 5, 7, 9, 11];
+  return new Set(steps.map((s) => (k.tonic + s) % 12));
+}
+
+/** Accords diatoniques (sur lesquels on penche légèrement en cas d'hésitation). */
+function diatonic(k: Key): { root: number; minor: boolean }[] {
+  const t = k.tonic;
+  const list: [number, boolean][] = k.minor
+    ? [[0, true], [3, false], [5, true], [7, true], [7, false], [8, false], [10, false]]
+    : [[0, false], [2, true], [4, true], [5, false], [7, false], [9, true]];
+  return list.map(([s, minor]) => ({ root: (t + s) % 12, minor }));
+}
+
+// ---------------------------------------------------------------------------
+// 4. Accords
+// ---------------------------------------------------------------------------
+
+export function detectChords(notes: RawNote[], bpm: number, offset: number, key: Key, duration: number): Chord[] {
+  const step = 60 / bpm; // une décision par temps (Viterbi évite les changements inutiles)
+  const nWin = Math.max(1, Math.ceil((duration - offset) / step));
+  const dia = diatonic(key);
+  const cands: { root: number; minor: boolean }[] = [];
+  for (let r = 0; r < 12; r++) for (const minor of [false, true]) cands.push({ root: r, minor });
+
+  // score de chaque accord candidat dans chaque fenêtre
+  const scores: number[][] = [];
+  const energy: number[] = [];
+  for (let w = 0; w < nWin; w++) {
+    const a = offset + w * step;
+    const b = a + step;
+    const c = new Array(12).fill(0);
+    let bassPc = -1;
+    let bassMidi = 999;
+    for (const n of notes) {
+      if (n.time >= b) break;
+      const ov = Math.min(b, n.time + n.dur) - Math.max(a, n.time);
+      if (ov <= 0) continue;
+      const wgt = ov * (n.amp ?? 1) * (n.midi < 55 ? 1.6 : 1);
+      c[n.midi % 12] += wgt;
+      if (n.midi < bassMidi && ov > step * 0.25) { bassMidi = n.midi; bassPc = n.midi % 12; }
+    }
+    const tot = c.reduce((s, x) => s + x, 0);
+    energy.push(tot);
+    scores.push(
+      cands.map((ch) => {
+        if (tot <= 1e-6) return 0;
+        const tones = [ch.root, (ch.root + (ch.minor ? 3 : 4)) % 12, (ch.root + 7) % 12];
+        let inS = 0;
+        for (const p of tones) inS += c[p];
+        let s = (inS - (tot - inS) * 0.45) / tot;
+        if (c[tones[1]] < tot * 0.03) s -= 0.12; // la tierce doit être présente pour trancher majeur/mineur
+        if (dia.some((d) => d.root === ch.root && d.minor === ch.minor)) s += 0.08;
+        if (bassPc === ch.root) s += 0.12;
+        return s;
+      }),
+    );
+  }
+
+  // Viterbi : on évite de changer d'accord sans raison
+  const CHANGE = 0.35;
+  const n = cands.length;
+  let prev = scores[0].slice();
+  const back: number[][] = [];
+  for (let w = 1; w < nWin; w++) {
+    const cur = new Array(n).fill(-1e9);
+    const bp = new Array(n).fill(0);
+    let bestPrev = 0;
+    for (let j = 1; j < n; j++) if (prev[j] > prev[bestPrev]) bestPrev = j;
+    for (let i = 0; i < n; i++) {
+      const stay = prev[i];
+      const move = prev[bestPrev] - CHANGE;
+      cur[i] = scores[w][i] + Math.max(stay, move);
+      bp[i] = stay >= move ? i : bestPrev;
+    }
+    back.push(bp);
+    prev = cur;
+  }
+  let idx = 0;
+  for (let j = 1; j < n; j++) if (prev[j] > prev[idx]) idx = j;
+  const path = new Array(nWin).fill(0);
+  path[nWin - 1] = idx;
+  for (let w = nWin - 2; w >= 0; w--) path[w] = back[w][path[w + 1]];
+
+  const chords: Chord[] = [];
+  for (let w = 0; w < nWin; w++) {
+    if (energy[w] <= 1e-6) continue; // silence : pas d'accord
+    const ch = cands[path[w]];
+    const start = offset + w * step;
+    const last = chords[chords.length - 1];
+    if (last && last.root === ch.root && last.minor === ch.minor && Math.abs(last.end - start) < 1e-6) last.end = start + step;
+    else chords.push({ root: ch.root, minor: ch.minor, start, end: start + step });
+  }
+  return chords;
+}
+
+// ---------------------------------------------------------------------------
+// Analyse complète
+// ---------------------------------------------------------------------------
+
+export function analyze(rawIn: RawNote[]): Analysis {
+  let raw = dropQuiet(removeGhosts(mergeFragments(rawIn)));
+  if (!raw.length) raw = rawIn;
+  const { bpm, offset } = estimateTempo(raw);
+  const key = detectKey(raw);
+  // notes hors tonalité, courtes et faibles : probablement du bruit (batterie, harmoniques)
+  const scale = scaleOf(key);
+  const meanAmp = raw.reduce((s, n) => s + (n.amp ?? 1), 0) / raw.length;
+  if (key.confidence > 0.3) {
+    raw = raw.filter((n) => scale.has(n.midi % 12) || (n.amp ?? 1) > meanAmp * 1.1 || n.dur > 60 / bpm);
+  }
+  const duration = raw.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
+  const chords = detectChords(raw, bpm, offset, key, duration);
+  const downbeat = detectDownbeat(raw, chords, bpm, offset);
+  return { raw, bpm, offset, key, chords, duration, downbeat };
+}
+
+/**
+ * Premier temps de la mesure : parmi les 4 calages possibles, celui où tombent le plus de
+ * changements d'accord et de notes graves fortes.
+ */
+export function detectDownbeat(raw: RawNote[], chords: Chord[], bpm: number, offset: number): number {
+  const beat = 60 / bpm;
+  const score = [0, 0, 0, 0];
+  const beatIndex = (t: number) => Math.round((t - offset) / beat);
+  const near = (t: number) => Math.abs((t - offset) / beat - beatIndex(t)) < 0.25;
+  for (const c of chords.slice(1)) score[((beatIndex(c.start) % 4) + 4) % 4] += 1;
+  const lows = raw.filter((n) => n.midi < 57 && n.midi >= 36);
+  const maxLow = Math.max(1e-6, ...lows.map((n) => (n.amp ?? 1) * Math.min(n.dur, beat)));
+  for (const n of lows) {
+    if (!near(n.time)) continue;
+    score[((beatIndex(n.time) % 4) + 4) % 4] += (0.5 * (n.amp ?? 1) * Math.min(n.dur, beat)) / maxLow;
+  }
+  let p = 0;
+  for (let i = 1; i < 4; i++) if (score[i] > score[p]) p = i;
+  let db = offset + p * beat;
+  // on se place sur le premier temps juste avant la première note
+  const first = raw.length ? raw[0].time : 0;
+  while (db > first + 0.05) db -= beat * 4;
+  while (db + beat * 4 <= first + 0.05) db += beat * 4;
+  return db;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Mélodie
+// ---------------------------------------------------------------------------
+
+function quantizeTime(t: number, bpm: number, offset: number, div: number) {
+  const step = 60 / bpm / div;
+  return Math.max(0, Math.round((t - offset) / step) * step + offset);
+}
+
+/** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
+export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean): RawNote[] {
+  const beat = 60 / bpm;
+  const q = src
+    .filter((n) => n.midi >= (fromStem ? 45 : 52))
+    .map((n) => ({ ...n, time: quantizeTime(n.time, bpm, offset, div) }))
+    .sort((a, b) => a.time - b.time);
+  if (!q.length) return [];
+  const groups: RawNote[][] = [];
+  for (const n of q) {
+    const g = groups[groups.length - 1];
+    if (g && Math.abs(g[0].time - n.time) < 1e-3) g.push(n);
+    else groups.push([n]);
+  }
+  const maxAmp = Math.max(...q.map((n) => n.amp ?? 1));
+  const base = (n: RawNote) =>
+    ((n.amp ?? 1) / maxAmp) * 1.0 +
+    0.3 * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
+    0.2 * Math.min(1, n.dur / beat) -
+    0.38;
+
+  // états : chaque note candidate du groupe, ou « rien » (qui garde la dernière hauteur)
+  type St = { score: number; last: number | null; lastEnd: number; lastAmp: number; from: number; pick: RawNote | null };
+  let prev: St[] = [{ score: 0, last: null, lastEnd: -1, lastAmp: 0, from: -1, pick: null }];
+  const hist: St[][] = [];
+  for (const g of groups) {
+    const cur: St[] = [];
+    const options: (RawNote | null)[] = [null, ...g];
+    for (const opt of options) {
+      let best: St | null = null;
+      prev.forEach((p, pi) => {
+        let s = p.score;
+        if (opt) {
+          s += base(opt);
+          if (p.last !== null) {
+            const jump = Math.abs(opt.midi - p.last);
+            s -= Math.max(0, jump - 2) * 0.025 + (jump > 12 ? 0.35 : 0);
+            // la note de mélodie précédente sonne encore : on ne la coupe pas pour une note plus faible
+            const sounding = p.lastEnd - opt.time;
+            if (sounding > beat * 0.25 && (opt.amp ?? 1) < p.lastAmp * 0.95) s -= 0.3;
+          }
+        }
+        if (!best || s > best.score)
+          best = {
+            score: s,
+            last: opt ? opt.midi : p.last,
+            lastEnd: opt ? opt.time + opt.dur : p.lastEnd,
+            lastAmp: opt ? opt.amp ?? 1 : p.lastAmp,
+            from: pi,
+            pick: opt,
+          };
+      });
+      cur.push(best!);
+    }
+    // on garde les meilleurs états pour rester rapide
+    cur.sort((a, b) => b.score - a.score);
+    hist.push(cur.slice(0, 8));
+    prev = hist[hist.length - 1];
+  }
+  const out: RawNote[] = [];
+  let i = 0;
+  for (let gi = hist.length - 1; gi >= 0; gi--) {
+    const st = hist[gi][i];
+    if (st.pick) out.push(st.pick);
+    i = st.from;
+  }
+  return out.reverse();
+}
+
+// ---------------------------------------------------------------------------
+// 6. Arrangement
+// ---------------------------------------------------------------------------
+
+function fold(midi: number, lo: number, hi: number): number {
+  while (midi < lo) midi += 12;
+  while (midi > hi) midi -= 12;
+  return midi;
+}
+
+/** Décalage (en demi-tons, -6..+5) pour ramener la tonalité en Do majeur ou La mineur. */
+export function easyShift(k: Key): number {
+  const target = k.minor ? 9 : 0;
+  let s = (target - k.tonic + 12) % 12;
+  if (s > 5) s -= 12;
+  return s;
+}
+
+export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
+  const { difficulty } = opts;
+  const beat = 60 / a.bpm;
+  const bar = beat * 4;
+  const shift = opts.easyKey ? easyShift(a.key) : 0;
+  const div = difficulty === 'full' ? 4 : 2; // mélodie calée sur les croches (doubles en complet)
+
+  // --- main droite : mélodie
+  let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc);
+  if (difficulty === 'easy') {
+    const kept: RawNote[] = [];
+    for (const n of mel) {
+      const p = kept[kept.length - 1];
+      if (p && n.time - p.time < beat / 2 - 1e-3) continue;
+      kept.push(n);
+    }
+    mel = kept;
+  }
+  const right: Note[] = mel.map((n) => ({ midi: n.midi + shift, time: n.time, dur: n.dur, hand: 'R' as Hand }));
+  if (right.length) {
+    const sorted = right.map((n) => n.midi).sort((x, y) => x - y);
+    const med = sorted[Math.floor(sorted.length / 2)];
+    const oct = Math.round((67 - med) / 12) * 12;
+    const [lo, hi] = difficulty === 'easy' ? [57, 81] : [55, 86];
+    for (const n of right) n.midi = fold(n.midi + oct, lo, hi);
+  }
+  legato(right, beat * 4);
+  if (difficulty === 'easy') return { notes: right, transpose: shift };
+
+  // --- main gauche : basse (piste de basse séparée) ou fondamentale des accords
+  const left: Note[] = [];
+  const lhLo = 41; // Fa1
+  const lhHi = 55; // Sol2
+  if (a.bassSrc && a.bassSrc.length) {
+    const bassStep = difficulty === 'medium' ? beat * 2 : beat;
+    for (let t = a.downbeat; t < a.duration; t += bassStep) {
+      const inWin = a.bassSrc.filter((n) => n.time >= t - 0.06 && n.time < t + bassStep - 0.06);
+      if (!inWin.length) continue;
+      const pick = inWin.reduce((x, y) => ((y.amp ?? 1) * y.dur > (x.amp ?? 1) * x.dur ? y : x));
+      left.push({ midi: fold(pick.midi + shift, lhLo, lhHi), time: quantizeTime(pick.time, a.bpm, a.offset, 2), dur: bassStep, hand: 'L' });
+    }
+  } else {
+    // Mesure par mesure, à partir du premier temps : la fondamentale de l'accord.
+    // On n'utilise une autre note de basse (renversement) que si la fondamentale n'est pas entendue
+    // et qu'une autre note de l'accord est nettement présente au grave (hors grosse caisse).
+    const lows = a.raw.filter((n) => n.midi < 57 && n.midi >= 36);
+    const chordAt = (t: number) => a.chords.find((c) => t >= c.start - 1e-3 && t < c.end - 1e-3);
+    const bassFor = (c: Chord, t: number, len: number) => {
+      const tones = [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12];
+      const heard = lows.filter((n) => n.time >= t - 0.08 && n.time < t + len * 0.5 && tones.includes(n.midi % 12));
+      const hasRoot = heard.some((n) => n.midi % 12 === c.root);
+      const lowest = heard.sort((x, y) => x.midi - y.midi)[0];
+      const pc = hasRoot || !lowest ? c.root : lowest.midi % 12;
+      return fold(pc + 36 + shift, lhLo, lhHi);
+    };
+    const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
+    for (let t = a.downbeat; t < a.duration - 0.05; t += bar) {
+      // deux moitiés de mesure : on ne rejoue la basse au 3e temps que si l'accord change
+      const c1 = chordAt(t + 0.02);
+      const c2 = chordAt(t + beat * 2 + 0.02);
+      const halves: { at: number; len: number; c: Chord }[] = [];
+      if (c1 && hasSound(t, beat * 2)) halves.push({ at: t, len: beat * 2, c: c1 });
+      if (c2 && hasSound(t + beat * 2, beat * 2)) {
+        const prev = halves[halves.length - 1];
+        if (prev && prev.c === c2) prev.len += beat * 2;
+        else halves.push({ at: t + beat * 2, len: beat * 2, c: c2 });
+      }
+      for (const h of halves) {
+        const root = bassFor(h.c, h.at, h.len);
+        left.push({ midi: root, time: h.at, dur: h.len, hand: 'L' });
+        if (difficulty === 'full') {
+          left.push({ midi: root + 7, time: h.at, dur: h.len, hand: 'L' });
+          if (h.len >= beat * 3.5) {
+            const third = fold(h.c.root + shift + (h.c.minor ? 3 : 4) + 48, root + 1, root + 12);
+            left.push({ midi: third, time: h.at + beat * 2, dur: beat * 2, hand: 'L' });
+          }
+        }
+      }
+    }
+  }
+  legato(left, bar, true);
+
+  // --- complet : une note d'accord sous la mélodie sur les temps forts
+  if (difficulty === 'full') {
+    const extra: Note[] = [];
+    for (const m of right) {
+      const ph = ((m.time - a.offset) / beat) % 2;
+      if (Math.min(ph, 2 - ph) > 0.05) continue;
+      const c = a.chords.find((x) => m.time >= x.start - 1e-3 && m.time < x.end);
+      if (!c) continue;
+      const tones = [c.root, c.root + (c.minor ? 3 : 4), c.root + 7].map((p) => (p + shift + 120) % 12);
+      for (let d = 3; d <= 9; d++) {
+        const cand = m.midi - d;
+        if (tones.includes(cand % 12) && cand >= 55) {
+          extra.push({ midi: cand, time: m.time, dur: Math.min(m.dur, beat * 2), hand: 'R' });
+          break;
+        }
+      }
+    }
+    right.push(...extra);
+  }
+  const notes = [...right, ...left].sort((x, y) => x.time - y.time || x.midi - y.midi);
+  return { notes, transpose: shift };
+}
+
+/** Durées : chaque note s'arrête avant la suivante de la même main (sauf accords). */
+function legato(notes: Note[], maxDur: number, chordsOk = false) {
+  notes.sort((x, y) => x.time - y.time || x.midi - y.midi);
+  for (let i = 0; i < notes.length; i++) {
+    let j = i + 1;
+    while (j < notes.length && notes[j].time - notes[i].time < 1e-3) j++;
+    let d = Math.min(notes[i].dur, maxDur);
+    if (j < notes.length) d = Math.min(d, notes[j].time - notes[i].time);
+    if (!chordsOk && j === i + 1) d = Math.min(d, maxDur);
+    notes[i].dur = Math.max(0.08, d * 0.95);
+  }
+}

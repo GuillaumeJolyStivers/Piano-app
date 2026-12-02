@@ -1,4 +1,5 @@
-import { arrange, estimateLevel, estimateTempo, type Difficulty, type RawNote } from './arrange';
+import { analyze, arrangeSong, keyName, notesFromModel, type Analysis } from './analysis';
+import { estimateLevel, type Difficulty } from './arrange';
 import type { Song } from './types';
 
 export type Progress = (stage: string, pct: number) => void;
@@ -26,70 +27,70 @@ async function decodeToMono22k(file: File): Promise<Float32Array> {
   return rendered.getChannelData(0);
 }
 
+export interface AudioAnalysis {
+  frames: number[][];
+  onsets: number[][];
+  sensitivity: number;
+  analysis: Analysis;
+}
+
 /**
- * Convertit un fichier audio en chanson jouable :
- * 1. décodage + rééchantillonnage, 2. transcription (Basic Pitch, IA de Spotify),
- * 3. nettoyage + arrangement selon la difficulté.
+ * Étape lente, faite une seule fois : décodage + transcription par l'IA + analyse musicale
+ * (tonalité, tempo, accords). Le résultat permet ensuite de réarranger instantanément.
  */
-export async function convertAudio(
-  file: File,
-  title: string,
-  difficulty: Difficulty,
-  onProgress: Progress,
-): Promise<Song> {
+export async function analyzeAudio(file: File, onProgress: Progress): Promise<AudioAnalysis> {
   onProgress('Lecture du fichier…', 0.02);
   const audio = await decodeToMono22k(file);
   const seconds = audio.length / SAMPLE_RATE;
   if (seconds > 8 * 60) throw new Error('Le morceau est trop long (8 minutes maximum).');
 
   onProgress("Chargement de l'IA de transcription…", 0.05);
-  const [{ outputToNotesPoly, noteFramesToTime }, { transcribe }] = await Promise.all([
-    import('@spotify/basic-pitch'),
-    import('./transcribe'),
-  ]);
+  const { transcribe } = await import('./transcribe');
   const { frames, onsets, backend } = await transcribe(audio, (p, slow) =>
     onProgress(
       slow
         ? 'Détection des notes (mode de secours sur le processeur, plus lent)…'
         : 'Écoute du morceau et détection des notes…',
-      0.08 + p * 0.82,
+      0.08 + p * 0.85,
     ),
   );
   console.info(`Transcription terminée (calcul : ${backend})`);
-
-  onProgress('Création des pistes jouables…', 0.92);
-  const events = noteFramesToTime(outputToNotesPoly(frames, onsets, 0.5, 0.3, 11, true));
-  let raw: RawNote[] = events
-    .filter((e) => e.pitchMidi >= 33 && e.pitchMidi <= 100)
-    .map((e) => ({ midi: e.pitchMidi, time: e.startTimeSeconds, dur: e.durationSeconds, amp: e.amplitude }))
-    .sort((a, b) => a.time - b.time);
-  if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
-
-  // ignorer les notes très faibles (bruit, réverbération)
-  const amps = raw.map((r) => r.amp ?? 0).sort((a, b) => a - b);
-  const floor = amps[Math.floor(amps.length * 0.25)] * 0.9;
-  raw = raw.filter((r) => (r.amp ?? 0) >= floor);
-
-  const { bpm, offset } = estimateTempo(raw);
-  const notes = arrange(raw, bpm, offset, difficulty);
-  if (!notes.length) throw new Error("La conversion n'a pas donné de notes jouables.");
-
-  const first = notes[0].time;
-  for (const n of notes) n.time -= first;
-  // on garde l'alignement sur la grille de mesure
-  const beat = 60 / bpm;
-  const shift = ((first - offset) / beat) % 1;
-  const lead = shift > 0.01 ? shift * beat : 0;
-  for (const n of notes) n.time += lead;
-
+  onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.95);
+  const result = reanalyze({ frames, onsets, sensitivity: 0.5 } as AudioAnalysis, 0.5);
   onProgress('Terminé !', 1);
+  return result;
+}
+
+/** Relance l'analyse avec une autre sensibilité (rapide : l'IA n'est pas relancée). */
+export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets'>, sensitivity: number): AudioAnalysis {
+  const raw = notesFromModel(a.frames, a.onsets, sensitivity);
+  if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
+  return { frames: a.frames, onsets: a.onsets, sensitivity, analysis: analyze(raw) };
+}
+
+/** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */
+export function songFromAnalysis(
+  a: Analysis,
+  title: string,
+  difficulty: Difficulty,
+  easyKey: boolean,
+): Song {
+  const { notes, transpose } = arrangeSong(a, { difficulty, easyKey });
+  if (!notes.length) throw new Error("La conversion n'a pas donné de notes jouables.");
+  // on démarre au premier temps de la mesure de la première note
+  const bar = (60 / a.bpm) * 4;
+  const first = notes[0].time;
+  const barStart = a.downbeat + Math.floor((first - a.downbeat + 0.02) / bar) * bar;
+  for (const n of notes) n.time = Math.max(0, n.time - barStart);
+
   const label = { easy: 'facile', medium: 'moyen', full: 'complet' }[difficulty];
+  const keyTxt = transpose ? `${keyName(a.key)} → ${keyName(a.key, transpose)}` : keyName(a.key);
   return {
     id: `audio-${Date.now()}`,
     title,
-    subtitle: `Converti depuis l'audio · ${label} · ~${bpm} BPM`,
+    subtitle: `Converti · ${label} · ${keyTxt} · ${a.bpm} BPM`,
     level: estimateLevel(notes),
-    bpm,
+    bpm: a.bpm,
     beatsPerBar: 4,
     notes,
     source: 'audio',
