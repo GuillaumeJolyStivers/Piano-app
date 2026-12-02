@@ -43,22 +43,19 @@ export async function convertAudio(
   if (seconds > 8 * 60) throw new Error('Le morceau est trop long (8 minutes maximum).');
 
   onProgress("Chargement de l'IA de transcription…", 0.05);
-  const { BasicPitch, outputToNotesPoly, noteFramesToTime } = await import('@spotify/basic-pitch');
-  const modelUrl = new URL('basic-pitch/model.json', document.baseURI).href;
-  const bp = new BasicPitch(modelUrl);
-
-  const frames: number[][] = [];
-  const onsets: number[][] = [];
-  const contours: number[][] = [];
-  await bp.evaluateModel(
-    audio,
-    (f, o, c) => {
-      frames.push(...f);
-      onsets.push(...o);
-      contours.push(...c);
-    },
-    (p) => onProgress('Écoute du morceau et détection des notes…', 0.08 + p * 0.82),
+  const [{ outputToNotesPoly, noteFramesToTime }, { transcribe }] = await Promise.all([
+    import('@spotify/basic-pitch'),
+    import('./transcribe'),
+  ]);
+  const { frames, onsets, backend } = await transcribe(audio, (p, slow) =>
+    onProgress(
+      slow
+        ? 'Détection des notes (mode de secours sur le processeur, plus lent)…'
+        : 'Écoute du morceau et détection des notes…',
+      0.08 + p * 0.82,
+    ),
   );
+  console.info(`Transcription terminée (calcul : ${backend})`);
 
   onProgress('Création des pistes jouables…', 0.92);
   const events = noteFramesToTime(outputToNotesPoly(frames, onsets, 0.5, 0.3, 11, true));
