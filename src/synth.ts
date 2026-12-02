@@ -8,7 +8,8 @@ export type SoundId =
   | 'guitar' | 'harp'
   | 'musicbox' | 'marimba'
   | 'strings' | 'flute' | 'organ'
-  | 'lead' | 'pad' | 'retro';
+  | 'lead' | 'pad' | 'retro'
+  | 'opn26k' | 'opna86';
 
 /** Sonorités proposées, rangées par familles dans la liste */
 export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
@@ -25,7 +26,9 @@ export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'organ', label: 'Orgue', group: 'Orchestre' },
   { id: 'lead', label: 'Synthé lead', group: 'Synthés' },
   { id: 'pad', label: 'Synthé nappe', group: 'Synthés' },
-  { id: 'retro', label: 'Synthé rétro 8-bit', group: 'Synthés' },
+  { id: 'opn26k', label: 'FM PC-98 · carte 26K (YM2203)', group: 'Puces sonores rétro' },
+  { id: 'opna86', label: 'FM PC-98 · carte 86 (YM2608 OPNA)', group: 'Puces sonores rétro' },
+  { id: 'retro', label: 'Synthé rétro 8-bit', group: 'Puces sonores rétro' },
 ];
 
 /** Réglages des cordes pincées (Karplus-Strong) */
@@ -182,6 +185,8 @@ export class Synth {
       case 'marimba': voice = this.marimba(ctx, midi, v, now); break;
       case 'strings': voice = this.strings(ctx, midi, v, now); break;
       case 'flute': voice = this.flute(ctx, midi, v, now); break;
+      case 'opn26k': voice = this.opn(ctx, midi, v, now, '26k'); break;
+      case 'opna86': voice = this.opn(ctx, midi, v, now, '86'); break;
     }
     this.voices.set(midi, voice);
     if (duration !== undefined) {
@@ -685,6 +690,97 @@ export class Synth {
     noise.start(now);
     nodes.push(noise);
     return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.08) };
+  }
+
+  // ---------- Puces FM Yamaha (PC-9801) ----------
+
+  private chipBus = new Map<'26k' | '86', AudioNode>();
+
+  /**
+   * Sortie de la « carte son » : le convertisseur de la YM2203 (carte 26K) a une faible résolution,
+   * d'où un son granuleux et des aigus étouffés ; celui de la carte 86 (YM2608) est plus propre.
+   */
+  private chip(ctx: AudioContext, kind: '26k' | '86'): AudioNode {
+    const hit = this.chipBus.get(kind);
+    if (hit) return hit;
+    const bits = kind === '26k' ? 7 : 10;
+    const steps = 2 ** (bits - 1);
+    const curve = new Float32Array(4096);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.round(x * steps) / steps;
+    }
+    const crush = ctx.createWaveShaper();
+    crush.curve = curve;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = kind === '26k' ? 9000 : 15000;
+    lp.Q.value = 0.5;
+    crush.connect(lp).connect(this.master!);
+    this.chipBus.set(kind, crush);
+    return crush;
+  }
+
+  /**
+   * Synthèse FM à 4 opérateurs, façon puces Yamaha OPN/OPNA, algorithme 4 :
+   * deux paires (modulateur → porteuse) en parallèle. La première donne le corps du son, la
+   * seconde une octave légèrement désaccordée. L'indice de modulation chute après l'attaque :
+   * attaque brillante, puis son plus rond, comme les pianos FM des jeux PC-98.
+   * La YM2608 a un LFO (léger vibrato retardé) ; la YM2203 n'en a pas.
+   */
+  private opn(ctx: AudioContext, midi: number, v: number, now: number, kind: '26k' | '86'): Voice {
+    const f = mtof(midi);
+    const out = ctx.createGain();
+    out.connect(this.chip(ctx, kind));
+    // un soupçon de salle pour la carte 86 (sortie stéréo plus « large »)
+    if (kind === '86') {
+      const s = ctx.createGain();
+      s.gain.value = 0.25;
+      out.connect(s).connect(this.reverbSend!);
+    }
+    const amp = 0.12 + v * 0.16;
+    out.gain.setValueAtTime(amp, now);
+    const nodes: OscillatorNode[] = [];
+    // [rapport porteuse, rapport modulateur, indice max, indice tenu, chute (s), niveau, désaccord en cents]
+    const pairs: [number, number, number, number, number, number, number][] = [
+      [1, 1, 2.6 + v * 1.6, 0.7, 0.35, 1, 0],
+      [2, 3, 1.4, 0.15, 0.12, 0.32, kind === '86' ? 4 : 7],
+    ];
+    let vib: GainNode | null = null;
+    if (kind === '86') {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 5.6;
+      vib = ctx.createGain();
+      vib.gain.setValueAtTime(0, now);
+      vib.gain.linearRampToValueAtTime(f * 0.006, now + 0.6);
+      lfo.connect(vib);
+      lfo.start(now);
+      nodes.push(lfo);
+    }
+    for (const [cr, mr, idxMax, idxHold, fall, level, cents] of pairs) {
+      const car = ctx.createOscillator();
+      const mod = ctx.createOscillator();
+      const modGain = ctx.createGain();
+      const env = ctx.createGain();
+      car.frequency.value = f * cr;
+      car.detune.value = cents;
+      mod.frequency.value = f * mr;
+      mod.detune.value = cents;
+      // indice de modulation (en Hz de déviation) : fort à l'attaque, puis tenu
+      modGain.gain.setValueAtTime(f * mr * idxMax, now);
+      modGain.gain.setTargetAtTime(f * mr * idxHold, now + 0.005, fall);
+      mod.connect(modGain).connect(car.frequency);
+      if (vib) vib.connect(car.frequency);
+      // enveloppe de la porteuse : attaque immédiate, déclin vers le maintien, puis lente extinction
+      env.gain.setValueAtTime(level, now);
+      env.gain.setTargetAtTime(level * 0.55, now + 0.01, 0.35);
+      env.gain.setTargetAtTime(0, now + 0.8, 2.2);
+      car.connect(env).connect(out);
+      car.start(now);
+      mod.start(now);
+      nodes.push(car, mod);
+    }
+    return { release: (t) => this.releaseEnv(out, nodes, now, t, 0.09) };
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {

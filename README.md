@@ -27,10 +27,11 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   mini-carte des 88 touches qui montre où se trouve la zone jouée.
 - **Repérage avant de jouer** : trouver la note la plus grave puis la plus aiguë du morceau,
   avec des indications « plus à gauche / plus à droite ».
-- **14 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano 16-bit style SNES
+- **16 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano 16-bit style SNES
   (échantillons courts à 16 kHz, compression par blocs façon BRR, boucle et écho de console), piano
   électrique, clavecin, guitare acoustique et harpe (cordes pincées par l'algorithme de Karplus-Strong),
-  boîte à musique, marimba, cordes d'orchestre, flûte, orgue, synthés lead, nappe et rétro 8-bit.
+  boîte à musique, marimba, cordes d'orchestre, flûte, orgue, synthés lead et nappe, et des puces sonores
+  rétro : FM 4 opérateurs façon PC-98 (cartes 26K / YM2203 et 86 / YM2608 OPNA) et rétro 8-bit.
   Elles servent à l'accompagnement et, si on le souhaite, aux notes jouées (en baissant le volume du piano).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
 - **Chansons de départ** du niveau 1 au niveau 4.
