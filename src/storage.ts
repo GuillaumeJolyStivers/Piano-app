@@ -23,20 +23,22 @@ function write(key: string, value: unknown): boolean {
 }
 
 // Format compact pour économiser l'espace : [midi, time, dur, hand]
-type Packed = Omit<Song, 'notes'> & { n: [number, number, number, 0 | 1][] };
+type Packed = Omit<Song, 'notes' | 'backing'> & { n: [number, number, number, 0 | 1][]; b?: [number, number, number, number][] };
 
 export function loadUserSongs(): Song[] {
-  return read<Packed[]>(K_SONGS, []).map(({ n, ...s }) => ({
+  return read<Packed[]>(K_SONGS, []).map(({ n, b, ...s }) => ({
     ...s,
     notes: n.map(([midi, time, dur, h]) => ({ midi, time, dur, hand: h ? 'R' : 'L' })),
+    ...(b ? { backing: b.map(([midi, time, dur, vel]) => ({ midi, time, dur, vel })) } : {}),
   }));
 }
 
 export function saveUserSongs(songs: Song[]): boolean {
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
-  const packed: Packed[] = songs.map(({ notes, ...s }) => ({
+  const packed: Packed[] = songs.map(({ notes, backing, ...s }) => ({
     ...s,
     n: notes.map((x) => [x.midi, r3(x.time), r3(x.dur), x.hand === 'R' ? 1 : 0]),
+    ...(backing?.length ? { b: backing.map((x) => [x.midi, r3(x.time), r3(x.dur), x.vel ?? 70] as [number, number, number, number]) } : {}),
   }));
   return write(K_SONGS, packed);
 }

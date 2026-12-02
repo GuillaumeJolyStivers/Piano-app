@@ -2,7 +2,7 @@ import { describe, frName, isBlack, octave } from './notes';
 import type { Synth } from './synth';
 import type { AppOutput } from './output';
 import type { InputManager } from './input';
-import type { Note, Settings, Song } from './types';
+import type { BackingNote, Note, Settings, Song } from './types';
 
 type NoteState = 'pending' | 'hit' | 'missed' | 'auto';
 
@@ -71,6 +71,8 @@ export class Game {
   private finished = false;
   private frozenAt: number | null = null; // performance.now() du gel en mode attente
   private autoPtr = 0;
+  private backing: BackingNote[] = [];
+  private backPtr = 0;
   private wasWaiting = false;
   private lastHud = 0;
   private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
@@ -113,9 +115,15 @@ export class Game {
       state: !demo && this.isMine(n) ? 'pending' : 'auto',
       played: false,
     }));
+    // accompagnement d'un MIDI à plusieurs pistes : joué par l'app, jamais affiché
+    this.backing = [...(song.backing ?? [])].sort((a, b) => a.time - b.time);
     const first = this.notes.length ? this.notes[0].time : 0;
     this.t = first - LEAD_IN;
-    this.endT = this.notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0) + 1;
+    this.endT =
+      Math.max(
+        this.notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0),
+        this.backing.reduce((m, n) => Math.max(m, n.time + n.dur), 0),
+      ) + 1;
     this.computeRange();
     if (!demo) this.setupLocate();
     this.unsub = input.onNote((m, on, v) => this.handleNote(m, on, v));
@@ -361,6 +369,11 @@ export class Game {
         this.out.noteOn(n.midi, this.demo ? 80 : 70, n.dur / this.settings.speed);
       }
       n.played = true;
+    }
+    while (this.backPtr < this.backing.length && this.backing[this.backPtr].time <= nt) {
+      const b = this.backing[this.backPtr++];
+      // plus discret que les mains, pour que la mélodie reste au premier plan
+      if (this.demo || this.settings.accompaniment) this.out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur / this.settings.speed);
     }
 
     this.t = nt;

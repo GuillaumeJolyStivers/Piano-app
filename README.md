@@ -39,7 +39,10 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   Crayon pour ajouter, glisser pour déplacer ou allonger, sélection par cadre, copier/coller/dupliquer,
   annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture, et saisie au piano
   (les notes et accords joués s'écrivent à la tête de lecture). Les chansons fournies sont modifiées en copie.
-- **Import de fichiers MIDI** (séparation automatique des deux mains).
+- **Import de fichiers MIDI intelligent** : chaque piste est analysée (mélodie, basse, doublures,
+  accompagnement, batterie) ; seules la mélodie et la basse vont sur le clavier, simplifiées selon la
+  difficulté (ou toutes les notes en « Original »), et le reste est joué automatiquement en
+  accompagnement. Rôles modifiables piste par piste, tempo exact du fichier, titres japonais décodés.
 - **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
   suivie d'une analyse musicale : nettoyage des harmoniques et des notes fragmentées,
   tonalité, tempo (affiné au centième et suivi temps par temps, même quand il varie), premier temps

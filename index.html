@@ -192,6 +192,34 @@
       </p>
     </section>
 
+    <!-- Import MIDI -->
+    <dialog id="midi-dialog">
+      <form method="dialog" id="midi-form">
+        <h2>Importer un fichier MIDI</h2>
+        <p class="muted" id="midi-file-name"></p>
+        <label>Titre <input id="midi-title" required maxlength="120" /></label>
+        <div class="analysis-summary" id="midi-summary"></div>
+        <p class="muted small">Choisis ce que joue chaque instrument. Seules les mains apparaissent sur le clavier :
+          l'accompagnement est joué automatiquement par l'app, pour que le morceau sonne complet.</p>
+        <div class="midi-tracks" id="midi-tracks"></div>
+        <fieldset>
+          <legend>Difficulté</legend>
+          <label><input type="radio" name="mdiff" value="original" /> <b>Original</b> : toutes les notes des pistes choisies</label>
+          <label><input type="radio" name="mdiff" value="easy" /> <b>Facile</b> : la mélodie seule, main droite</label>
+          <label><input type="radio" name="mdiff" value="medium" /> <b>Moyen</b> : mélodie + basse simplifiée</label>
+          <label><input type="radio" name="mdiff" value="full" /> <b>Complet</b> : mélodie, basse et quelques accords</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" id="midi-easykey" /> Transposer dans une tonalité facile (le moins de touches noires possible)</label>
+        <p class="muted small" id="midi-info"></p>
+        <button type="button" id="midi-listen" class="btn">▶ Écouter le résultat</button>
+        <p id="midi-error" class="error hidden"></p>
+        <div class="actions">
+          <button type="button" id="midi-cancel" class="btn">Annuler</button>
+          <button type="submit" id="midi-go" class="btn primary">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- Conversion audio -->
     <dialog id="convert-dialog">
       <form method="dialog" id="convert-form">

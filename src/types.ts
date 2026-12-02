@@ -14,6 +14,14 @@ export interface Note {
   finger?: number;
 }
 
+/** Note d'accompagnement : jouée automatiquement par l'app, ni affichée ni à jouer */
+export interface BackingNote {
+  midi: number;
+  time: number;
+  dur: number;
+  vel?: number;
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -22,6 +30,8 @@ export interface Song {
   bpm: number;
   beatsPerBar: number;
   notes: Note[];
+  /** Accompagnement (instruments qui ne sont pas sur le clavier, pour un MIDI à plusieurs pistes) */
+  backing?: BackingNote[];
   source: 'builtin' | 'midi' | 'audio' | 'edit';
   createdAt?: number;
 }

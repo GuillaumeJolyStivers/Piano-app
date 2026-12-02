@@ -1,7 +1,7 @@
 import './style.css';
 import { Game, type GameResult, type HudState } from './game';
 import { InputManager } from './input';
-import { importMidiFile } from './midi-import';
+import { buildMidiSong, guessRoles, parseMidiFile, type MidiDifficulty, type ParsedMidi, type TrackRole } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
 import { LESSONS, LEVELS, type Lesson } from './lessons';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
@@ -205,18 +205,142 @@ function toast(msg: string) {
 
 // ---------------- Import MIDI ----------------
 
+// ---------------- Import MIDI ----------------
+
+const midiDialog = $<HTMLDialogElement>('midi-dialog');
+let midiParsed: ParsedMidi | null = null;
+let midiRoles = new Map<number, TrackRole>();
+let midiSong: Song | null = null;
+const ROLE_LABELS: [TrackRole, string][] = [
+  ['R', 'Main droite (mélodie)'],
+  ['L', 'Main gauche (basse)'],
+  ['both', 'Deux mains (selon la hauteur)'],
+  ['acc', 'Accompagnement automatique'],
+  ['off', 'Ignorer'],
+];
+const FR_NOTES = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+const noteLabel = (m: number) => `${FR_NOTES[m % 12]}${Math.floor(m / 12) - 2}`;
+
+function renderMidiTracks() {
+  const p = midiParsed!;
+  const root = $('midi-tracks');
+  root.replaceChildren(
+    ...p.tracks.map((t) => {
+      const row = document.createElement('div');
+      const role = midiRoles.get(t.id) ?? 'acc';
+      row.className = `midi-track ${role === 'R' ? 'r' : role === 'L' ? 'l' : role}`;
+      const name = document.createElement('div');
+      name.className = 'mt-name';
+      name.textContent = t.label;
+      const meta = document.createElement('div');
+      meta.className = 'mt-meta';
+      meta.textContent = t.percussion
+        ? `${t.notes.length} coups (la batterie ne se joue pas au piano)`
+        : `${t.notes.length} notes · ${noteLabel(t.lo)} à ${noteLabel(t.hi)}` + (t.doubleOf !== undefined ? ' · double une autre piste' : '');
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', `Rôle de ${t.label}`);
+      for (const [v, l] of ROLE_LABELS) {
+        if (t.percussion && v !== 'off' && v !== 'acc') continue;
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = l;
+        sel.append(o);
+      }
+      sel.value = role;
+      sel.addEventListener('change', () => {
+        midiRoles.set(t.id, sel.value as TrackRole);
+        renderMidiTracks();
+        refreshMidi();
+      });
+      row.append(name, meta, sel);
+      return row;
+    }),
+  );
+}
+
+function refreshMidi() {
+  if (!midiParsed) return;
+  stopPreview();
+  const diff = (document.querySelector('input[name="mdiff"]:checked') as HTMLInputElement).value as MidiDifficulty;
+  const title = $<HTMLInputElement>('midi-title').value.trim() || midiParsed.title;
+  try {
+    const r = buildMidiSong(midiParsed, midiRoles, diff, $<HTMLInputElement>('midi-easykey').checked, title);
+    midiSong = r.song;
+    const rh = r.song.notes.filter((n) => n.hand === 'R').length;
+    const lh = r.playable - rh;
+    $('midi-info').textContent =
+      `Sur le clavier : ${r.playable} notes (main droite ${rh}, main gauche ${lh}) · niveau ${r.song.level}` +
+      (r.backing ? ` · accompagnement joué automatiquement : ${r.backing} notes` : '');
+    $('midi-error').classList.add('hidden');
+  } catch (err) {
+    midiSong = null;
+    $('midi-info').textContent = '';
+    $('midi-error').textContent = (err as Error).message;
+    $('midi-error').classList.remove('hidden');
+  }
+}
+
 $<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;
   const file = inp.files?.[0];
   inp.value = '';
   if (!file) return;
   try {
-    const song = await importMidiFile(file);
-    addUserSong(song);
-    toast(`« ${song.title} » ajouté !`);
+    midiParsed = await parseMidiFile(file);
   } catch (err) {
     toast((err as Error).message || 'Fichier MIDI illisible.');
+    return;
   }
+  const p = midiParsed;
+  midiRoles = guessRoles(p);
+  $('midi-file-name').textContent = file.name;
+  $<HTMLInputElement>('midi-title').value = p.title;
+  const sum = $('midi-summary');
+  sum.replaceChildren();
+  const pitched = p.tracks.filter((t) => !t.percussion).length;
+  for (const [label, value] of [
+    ['Tempo', `${p.bpm} BPM`],
+    ['Mesure', `${p.beatsPerBar} temps`],
+    ['Durée', fmtTime(p.duration)],
+    ['Instruments', `${pitched}${p.tracks.length > pitched ? ' + batterie' : ''}`],
+  ]) {
+    const d = document.createElement('div');
+    const b = document.createElement('b');
+    b.textContent = value;
+    const sp = document.createElement('span');
+    sp.textContent = label;
+    d.append(b, sp);
+    sum.append(d);
+  }
+  (document.querySelector(`input[name="mdiff"][value="${p.pianoScore ? 'original' : 'medium'}"]`) as HTMLInputElement).checked = true;
+  $<HTMLInputElement>('midi-easykey').checked = !p.pianoScore;
+  renderMidiTracks();
+  refreshMidi();
+  midiDialog.showModal();
+});
+document.querySelectorAll<HTMLInputElement>('input[name="mdiff"]').forEach((r) => r.addEventListener('change', refreshMidi));
+$('midi-easykey').addEventListener('change', refreshMidi);
+$('midi-cancel').addEventListener('click', () => {
+  stopPreview();
+  midiDialog.close();
+});
+midiDialog.addEventListener('close', () => {
+  stopPreview();
+  midiParsed = null;
+  midiSong = null;
+});
+$('midi-listen').addEventListener('click', () => {
+  if (previewTimers.length) return stopPreview();
+  if (!midiSong) return;
+  playPreview(midiSong, 'midi-listen');
+});
+$('midi-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  refreshMidi();
+  if (!midiSong) return;
+  addUserSong({ ...midiSong, title: $<HTMLInputElement>('midi-title').value.trim() || midiSong.title });
+  toast(`« ${midiSong.title} » ajouté !`);
+  midiDialog.close();
 });
 
 // ---------------- Conversion audio ----------------
@@ -239,6 +363,22 @@ function stopPreview() {
   previewTimers.splice(0).forEach((t) => clearTimeout(t));
   appOut.allOff();
   $('convert-listen').textContent = '▶ Écouter le résultat';
+  $('midi-listen').textContent = '▶ Écouter le résultat';
+}
+
+/** Écoute des 40 premières secondes d'un morceau (mains + accompagnement). */
+function playPreview(song: Song, buttonId: string) {
+  synth.unlock();
+  $(buttonId).textContent = '■ Arrêter';
+  const notes = song.notes.filter((n) => n.time < 40);
+  for (const n of notes) {
+    previewTimers.push(window.setTimeout(() => appOut.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
+  }
+  for (const b of (song.backing ?? []).filter((n) => n.time < 40)) {
+    previewTimers.push(window.setTimeout(() => appOut.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur), b.time * 1000 + 150));
+  }
+  const end = Math.max(...notes.map((n) => n.time + n.dur), 0);
+  previewTimers.push(window.setTimeout(stopPreview, Math.min(40, end) * 1000 + 600));
 }
 
 function convertChoice() {
@@ -362,14 +502,7 @@ $('convert-sens').addEventListener('change', async (e) => {
 $('convert-listen').addEventListener('click', () => {
   if (previewTimers.length) return stopPreview();
   if (!previewSong) return;
-  synth.unlock();
-  $('convert-listen').textContent = '■ Arrêter';
-  const notes = previewSong.notes.filter((n) => n.time < 40);
-  for (const n of notes) {
-    previewTimers.push(window.setTimeout(() => appOut.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
-  }
-  const end = notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
-  previewTimers.push(window.setTimeout(stopPreview, end * 1000 + 600));
+  playPreview(previewSong, 'convert-listen');
 });
 
 $('convert-form').addEventListener('submit', async (e) => {

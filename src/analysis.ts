@@ -41,6 +41,10 @@ export interface Analysis {
   downbeat: number;
   /** Retour du temps musical (régulier) au temps de l'enregistrement */
   toAudio?: (t: number) => number;
+  /** Passage du temps de l'enregistrement au temps musical régulier */
+  toMusic?: (t: number) => number;
+  /** Notes exactes (MIDI) : mélodie et basse prises telles quelles */
+  trusted?: boolean;
   /** Mélodie et basse venant de pistes séparées (séparation des instruments), si disponibles */
   melodySrc?: RawNote[];
   bassSrc?: RawNote[];
@@ -338,12 +342,22 @@ export function stemSensitivity(base: number, stem: 'vocals' | 'bass'): number {
   return Math.min(1, base + (stem === 'bass' ? 0.3 : 0.2));
 }
 
-export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
-  let raw = dropQuiet(removeGhosts(mergeFragments(rawIn)));
+export interface AnalyzeOptions {
+  /** Temps connus d'avance (fichier MIDI) : pas d'estimation du tempo */
+  beats?: number[];
+  /** Notes exactes (fichier MIDI) : pas de nettoyage, pistes mélodie/basse prises telles quelles */
+  trusted?: boolean;
+}
+
+export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOptions = {}): Analysis {
+  let raw = opts.trusted ? [...rawIn] : dropQuiet(removeGhosts(mergeFragments(rawIn)));
   if (!raw.length) raw = rawIn;
   // tempo, suivi des temps, puis remise de toutes les notes à tempo constant
-  const est = estimateTempo(raw);
-  const beats = trackBeats(raw, est.bpm, est.offset);
+  let beats = opts.beats;
+  if (!beats || beats.length < 4) {
+    const est = estimateTempo(raw);
+    beats = trackBeats(raw, est.bpm, est.offset);
+  }
   const bpm = averageBpm(beats);
   const warp = makeWarp(beats, bpm);
   const spb = 60 / bpm;
@@ -362,14 +376,25 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
   // notes hors tonalité, courtes et faibles : probablement du bruit (batterie, harmoniques)
   const scale = scaleOf(key);
   const meanAmp = raw.reduce((s, n) => s + (n.amp ?? 1), 0) / raw.length;
-  if (key.confidence > 0.3) {
+  if (key.confidence > 0.3 && !opts.trusted) {
     raw = raw.filter((n) => scale.has(n.midi % 12) || (n.amp ?? 1) > meanAmp * 1.1 || n.dur > 60 / bpm);
   }
   const duration = raw.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
   const chords = detectChords(raw, bpm, offset, key, duration);
   resolveRelative(key, chords);
-  const downbeat = detectDownbeat(raw, chords, bpm, offset);
-  const result: Analysis = { raw, bpm, offset, key, chords, duration, downbeat, toAudio: (t) => warp.toAudio(t - lead) };
+  // avec les temps du MIDI, le premier temps du fichier est un premier temps de mesure
+  const downbeat = opts.beats ? warp.toMusic(beats[0]) + lead : detectDownbeat(raw, chords, bpm, offset);
+  const result: Analysis = {
+    raw, bpm, offset, key, chords, duration, downbeat,
+    toAudio: (t) => warp.toAudio(t - lead),
+    toMusic: (t) => warp.toMusic(t) + lead,
+  };
+  if (opts.trusted) {
+    result.trusted = true;
+    if (stems.vocals?.length) result.melodySrc = stems.vocals;
+    if (stems.bass?.length) result.bassSrc = stems.bass;
+    return result;
+  }
 
   // Pistes séparées : chant → mélodie, basse → main gauche, seulement si elles sont fiables.
   // Sur un morceau sans chant, la piste « chant » ne contient que des restes d'autres instruments :
@@ -441,7 +466,7 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
 }
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
-export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean): RawNote[] {
+export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
   const beat = 60 / bpm;
   const q = src
     .filter((n) => n.midi >= (fromStem ? 45 : 52))
@@ -467,7 +492,8 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
       localMax.set(n, Math.max(1e-6, ...win.map((x) => x.amp ?? 1)));
     }
   }
-  const threshold = fromStem ? 0.28 : 0.38; // une piste séparée est propre : on peut être moins strict
+  // une piste séparée est propre : on peut être moins strict ; une piste MIDI est exacte : on garde tout
+  const threshold = keepAll ? -10 : fromStem ? 0.28 : 0.38;
   const base = (n: RawNote) =>
     ((n.amp ?? 1) / localMax.get(n)!) * 1.0 +
     0.3 * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
@@ -549,8 +575,9 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   const div = difficulty === 'full' ? 4 : 2; // mélodie calée sur les croches (doubles en complet)
 
   // --- main droite : mélodie
-  let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc);
-  if (a.melodySrc) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false), a, bar);
+  let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc, !!a.trusted && !!a.melodySrc);
+  // quand le chant se tait, on reprend la mélodie des instruments (pas pour un MIDI : l'accompagnement joue)
+  if (a.melodySrc && !a.trusted) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false), a, bar);
   if (difficulty === 'easy') {
     const kept: RawNote[] = [];
     for (const n of mel) {
