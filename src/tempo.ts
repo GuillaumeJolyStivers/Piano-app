@@ -18,6 +18,9 @@ const RES = 0.01; // 10 ms
  */
 const TIGHTNESS = 1000;
 const REFINE_SIGMA = 0.05;
+/** Bonus d'un tempo selon la force de sa périodicité réelle (autocorrélation), face aux multiples
+ * dérivés (×3/2, ×2/3…) qui collent parfois aussi bien à la grille sans être le vrai tempo */
+export const TEMPO = { acfW: 0.08 };
 /** Poids des attaques du signal audio (batterie comprise) face aux débuts de notes détectées.
  * Désactivé (0) pour l'instant : les essais sur 4 morceaux ne montrent pas de gain net. */
 export const BEAT = { fluxW: 0, lowW: 2 };
@@ -194,6 +197,11 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
     const c = Math.round(b * r * 2) / 2;
     if (c >= 60 && c <= 200) cands.add(c);
   }
+  const acfMax = Math.max(...acf.map(([, v]) => v)) || 1;
+  const acfAt = (bpm: number) => {
+    const i = Math.round((bpm - 50) * 2);
+    return i >= 0 && i < acf.length ? Math.max(0, acf[i][1]) / acfMax : 0;
+  };
   const total = notes.reduce((s, n) => s + (n.amp ?? 1), 0);
   const low = notes.filter((n) => n.midi < 55);
   const totalLow = low.reduce((s, n) => s + (n.amp ?? 1), 0) || 1;
@@ -209,7 +217,7 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
     }
     const fit16 = gridFit(notes, beat / 4, bestPhase, total);
     const fit8 = gridFit(notes, beat / 2, bestPhase, total);
-    const score = fit16 + 0.5 * fit8 + 0.6 * bestBeatFit - 0.12 * Math.log2(bpm / 110) ** 2;
+    const score = fit16 + 0.5 * fit8 + 0.6 * bestBeatFit - 0.12 * Math.log2(bpm / 110) ** 2 + TEMPO.acfW * acfAt(bpm);
     if (score > best.score) best = { bpm, offset: bestPhase, score };
   }
   // affinage au centième de BPM : 1 % d'erreur décale déjà la grille d'un temps toutes les 100 mesures
