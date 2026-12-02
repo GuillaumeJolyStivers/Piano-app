@@ -21,6 +21,7 @@ export interface GameResult {
   maxCombo: number;
   accuracy: number; // 0..1
   stars: number; // 0..3
+  demo: boolean; // fin d'une écoute (mode lecture automatique) : pas de score
 }
 
 export interface HudState {
@@ -101,17 +102,19 @@ export class Game {
     private synth: Synth,
     private onHud: (h: HudState) => void,
     private onEnd: (r: GameResult) => void,
+    /** Mode écoute : l'app joue tout le morceau elle-même, sans score */
+    readonly demo = false,
   ) {
     this.notes = song.notes.map((n) => ({
       ...n,
-      state: this.isMine(n) ? 'pending' : 'auto',
+      state: !demo && this.isMine(n) ? 'pending' : 'auto',
       played: false,
     }));
     const first = this.notes.length ? this.notes[0].time : 0;
     this.t = first - LEAD_IN;
     this.endT = this.notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0) + 1;
     this.computeRange();
-    this.setupLocate();
+    if (!demo) this.setupLocate();
     this.unsub = input.onNote((m, on, v) => this.handleNote(m, on, v));
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
@@ -147,7 +150,7 @@ export class Game {
   updateSettings(s: Settings) {
     const handsChanged = s.hands !== this.settings.hands;
     this.settings = s;
-    if (handsChanged) {
+    if (handsChanged && !this.demo) {
       for (const n of this.notes) {
         if (n.state === 'pending' || n.state === 'auto') n.state = this.isMine(n) ? 'pending' : 'auto';
       }
@@ -262,7 +265,7 @@ export class Game {
       this.pressed.set(midi, 'neutral');
       return;
     }
-    if (this.paused || this.finished) {
+    if (this.paused || this.finished || this.demo) {
       this.pressed.set(midi, 'neutral');
       return;
     }
@@ -347,7 +350,7 @@ export class Game {
     // accompagnement : la main non travaillée est jouée par l'app
     while (this.autoPtr < this.notes.length && this.notes[this.autoPtr].time <= nt) {
       const n = this.notes[this.autoPtr++];
-      if (n.state === 'auto' && !n.played && this.settings.accompaniment) {
+      if (n.state === 'auto' && !n.played && (this.demo || this.settings.accompaniment)) {
         this.synth.noteOn(n.midi, 70, n.dur / this.settings.speed);
       }
       n.played = true;
@@ -378,6 +381,7 @@ export class Game {
       maxCombo: this.maxCombo,
       accuracy: clamped,
       stars,
+      demo: this.demo,
     });
   }
 
@@ -496,7 +500,10 @@ export class Game {
       const col = COLORS[n.hand];
       let alpha = 1;
       let fill = col.main;
-      if (n.state === 'auto') { alpha = 0.35; fill = col.light; }
+      if (n.state === 'auto') {
+        if (this.demo) alpha = n.time + n.dur < this.t ? 0 : 0.95;
+        else { alpha = 0.35; fill = col.light; }
+      }
       if (n.state === 'hit') { alpha = Math.max(0, 0.6 - (this.t - n.time) * 0.8); fill = '#5ee39a'; }
       if (n.state === 'missed') { alpha = 0.45; fill = '#ff5d73'; }
       if (alpha <= 0) continue;
@@ -559,6 +566,14 @@ export class Game {
     target?: number,
   ) {
     const blackH = kbH * 0.62;
+    // touches jouées en ce moment par l'app (écoute ou accompagnement)
+    const autoOn = new Map<number, 'R' | 'L'>();
+    if (this.started) {
+      for (const n of this.notes) {
+        if (n.time > this.t) break;
+        if (n.state === 'auto' && this.t < n.time + n.dur) autoOn.set(n.midi, n.hand);
+      }
+    }
     const keyColor = (m: number, base: string) => {
       const p = this.pressed.get(m);
       if (p === 'ok') return '#5ee39a';
@@ -572,6 +587,8 @@ export class Game {
       }
       const fl = this.keyFlash.get(m);
       if (fl && now - fl < 250) return '#ff5d73';
+      const auto = autoOn.get(m);
+      if (auto) return mix(base, COLORS[auto].main, this.demo ? 0.85 : 0.45);
       return base;
     };
 

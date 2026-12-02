@@ -199,8 +199,11 @@ function show(screen: 'library' | 'game') {
   $('game').classList.toggle('active', screen === 'game');
 }
 
+let demo = false; // mode écoute (lecture automatique)
+
 function openGame(song: Song) {
   current = song;
+  demo = false;
   // Si le morceau n'a qu'une main, on la sélectionne automatiquement
   const hands = new Set(song.notes.map((n) => n.hand));
   if (hands.size === 1) settings.hands = hands.has('L') ? 'L' : 'R';
@@ -216,7 +219,16 @@ function startGame() {
   if (!current) return;
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
-  game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, onHud, onEnd);
+  game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, onHud, onEnd, demo);
+  $('listen-btn').textContent = demo ? '🎹 Jouer moi-même' : '▶ Écouter le morceau';
+  $('listen-btn').classList.toggle('primary', demo);
+  // en écoute, pas d'écran « Prête ? » : la lecture démarre tout de suite
+  if (demo) game.start();
+}
+
+function setDemo(on: boolean) {
+  demo = on;
+  startGame();
 }
 
 function onHud(h: HudState) {
@@ -225,6 +237,7 @@ function onHud(h: HudState) {
   $('hud-acc').textContent = `${Math.round(h.accuracy * 100)}%`;
   $('progress-fill').style.width = `${h.progress * 100}%`;
   $('overlay-start').classList.toggle('hidden', h.phase !== 'ready');
+  $('demo-banner').classList.toggle('hidden', !demo || !h.started || h.paused);
   $('locate-banner').classList.toggle('hidden', h.phase !== 'locate');
   if (h.locate) {
     const l = h.locate;
@@ -242,6 +255,16 @@ function onHud(h: HudState) {
 
 function onEnd(r: GameResult) {
   if (!current) return;
+  $('demo-banner').classList.add('hidden');
+  $('end-stars').classList.toggle('hidden', r.demo);
+  $('end-stats').classList.toggle('hidden', r.demo);
+  $('end-retry').textContent = r.demo ? 'Jouer ce morceau' : 'Rejouer';
+  $('end-listen').textContent = r.demo ? 'Réécouter' : 'Écouter le morceau';
+  if (r.demo) {
+    $('end-title').textContent = "Fin de l'écoute. À toi de jouer !";
+    $('overlay-end').classList.remove('hidden');
+    return;
+  }
   saveBest(bestKey(current), { stars: r.stars, score: r.score, accuracy: r.accuracy });
   $('end-stars').innerHTML = '★'.repeat(r.stars) + `<span>${'★'.repeat(3 - r.stars)}</span>`;
   $('end-title').textContent =
@@ -320,8 +343,12 @@ document.querySelectorAll<HTMLElement>('.controls input, .controls button').forE
 );
 
 $('start-btn').addEventListener('click', () => game?.start());
+$('start-listen').addEventListener('click', () => setDemo(true));
+$('listen-btn').addEventListener('click', () => setDemo(!demo));
+$('demo-play').addEventListener('click', () => setDemo(false));
 $('restart').addEventListener('click', () => startGame());
-$('end-retry').addEventListener('click', () => startGame());
+$('end-retry').addEventListener('click', () => setDemo(false));
+$('end-listen').addEventListener('click', () => setDemo(true));
 const back = () => {
   game?.destroy();
   game = null;

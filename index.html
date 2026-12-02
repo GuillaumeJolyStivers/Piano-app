@@ -80,6 +80,7 @@
         <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
         <label class="toggle"><input type="checkbox" id="opt-full" /> Clavier 88 touches</label>
         <label class="toggle"><input type="checkbox" id="opt-locate" /> Repérage avant de jouer</label>
+        <button id="listen-btn" class="btn small">▶ Écouter le morceau</button>
         <button id="restart" class="btn small">↺ Recommencer</button>
       </div>
 
@@ -91,7 +92,10 @@
             <h2>Prête ?</h2>
             <p>Appuie sur <b>n'importe quelle touche du piano</b> pour commencer.</p>
             <p class="muted">Touches bleues = main droite · Touches orange = main gauche.<br/>Le point bleu sur le clavier indique le Do central (Do 3), au milieu de ton piano.</p>
-            <button id="start-btn" class="btn primary">Commencer</button>
+            <div class="actions">
+              <button id="start-btn" class="btn primary">Commencer</button>
+              <button id="start-listen" class="btn">▶ Écouter d'abord</button>
+            </div>
           </div>
         </div>
         <div id="overlay-pause" class="overlay hidden">
@@ -104,6 +108,7 @@
             <div class="stats" id="end-stats"></div>
             <div class="actions">
               <button id="end-retry" class="btn primary">Rejouer</button>
+              <button id="end-listen" class="btn">Écouter le morceau</button>
               <button id="end-back" class="btn">Autres chansons</button>
             </div>
           </div>
@@ -114,6 +119,10 @@
             <span class="locate-note" id="locate-name"></span> <span class="muted" id="locate-where"></span></div>
           <div class="locate-hint" id="locate-hint"></div>
           <button id="locate-skip" class="btn small">Passer</button>
+        </div>
+        <div id="demo-banner" class="demo-banner hidden">
+          <span>🎧 <b>Mode écoute</b> : regarde et écoute, tu peux jouer en même temps</span>
+          <button id="demo-play" class="btn small primary">Je joue maintenant</button>
         </div>
         <div id="waiting-tip" class="waiting-tip hidden">La musique t'attend : joue la note qui clignote</div>
       </div>

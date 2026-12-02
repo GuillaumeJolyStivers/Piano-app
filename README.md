@@ -5,6 +5,8 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 ## Fonctionnalités
 
 - **Piano USB (MIDI)** : détecté automatiquement dans Google Chrome.
+- **Mode écoute** : l'app joue tout le morceau seule (notes qui tombent, touches qui s'allument),
+  pour l'entendre et le voir avant de s'y mettre.
 - **Mode attente** : la musique s'arrête jusqu'à ce que la bonne note soit jouée.
 - **Main droite / main gauche / deux mains** : la main non travaillée est jouée par l'app (accompagnement).
 - **Vitesse réglable** de 25 % à 150 %.
