@@ -1,6 +1,10 @@
 # 🎹 Piano Rythme
 
+[![Ouvrir l'application](https://img.shields.io/badge/%E2%96%B6%20Ouvrir%20l'application-Piano%20Rythme-6c7cff?style=for-the-badge)](https://guillaumejolystivers.github.io/Piano-app/)
+
 Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue sur le vrai piano branché en USB.
+
+👉 **https://guillaumejolystivers.github.io/Piano-app/** (à ouvrir dans Google Chrome)
 
 ## Fonctionnalités
 
@@ -48,7 +52,7 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 
 ## Utilisation
 
-Ouvrir le lien GitHub Pages du projet dans **Google Chrome** (Safari ne gère pas le MIDI), brancher le piano en USB,
+Ouvrir [l'application](https://guillaumejolystivers.github.io/Piano-app/) dans **Google Chrome** (Safari ne gère pas le MIDI), brancher le piano en USB,
 accepter la demande d'accès MIDI.
 
 Sans piano, le clavier de l'ordinateur fonctionne pour tester (rangée Q S D F G H J K = Do → Do).
