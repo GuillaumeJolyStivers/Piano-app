@@ -247,3 +247,26 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 }
 .song-card .edit.alone { right: 12px; }
 .song-card .edit:hover { color: var(--text); background: rgba(108,124,255,.18); }
+
+/* ---------- Apprentissage ---------- */
+.section-intro { margin: -4px 0 14px; max-width: 760px; line-height: 1.5; }
+.level { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; margin-bottom: 12px; overflow: hidden; }
+.level > summary {
+  list-style: none; cursor: pointer; padding: 14px 18px; display: grid; gap: 4px 16px;
+  grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.level > summary::-webkit-details-marker { display: none; }
+.level-title { font-weight: 800; font-size: 17px; }
+.level-title span { color: var(--muted); font-weight: 600; margin-right: 6px; }
+.level-desc { color: var(--muted); font-size: 13px; grid-column: 1; }
+.level-progress { grid-row: 1 / span 2; grid-column: 2; text-align: right; font-size: 13px; color: var(--muted); min-width: 120px; }
+.level-progress .progress { margin-top: 6px; }
+.level-progress .progress > div { background: linear-gradient(90deg, var(--ok), #3fbf7f); }
+.level .grid { padding: 0 16px 16px; }
+.lesson-card { padding-top: 14px; }
+.lesson-card .lnum { font-size: 12px; font-weight: 800; color: var(--accent); }
+.lesson-card.next { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.lesson-card .next-badge { align-self: flex-start; font-size: 11px; font-weight: 800; color: #1b1500; background: var(--gold); border-radius: 999px; padding: 2px 8px; }
+.lesson-tip { text-align: left; background: var(--panel-2); border-radius: 12px; padding: 10px 14px; margin: 4px 0 10px; line-height: 1.5; font-size: 14px; }
+.lesson-tip b { color: var(--gold); }
+@media (max-width: 600px) { .level > summary { grid-template-columns: 1fr; } .level-progress { grid-row: auto; grid-column: 1; text-align: left; } }

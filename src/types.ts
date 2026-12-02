@@ -10,6 +10,8 @@ export interface Note {
   /** Durée en secondes */
   dur: number;
   hand: Hand;
+  /** Doigté conseillé : 1 = pouce … 5 = auriculaire */
+  finger?: number;
 }
 
 export interface Song {
@@ -37,6 +39,7 @@ export interface Settings {
   locate: boolean; // repérage des touches extrêmes avant de jouer
   sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
   pianoOut: boolean; // l'accompagnement et le mode écoute sont joués par le piano (MIDI)
+  fingers: boolean; // afficher les doigtés conseillés
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,4 +53,5 @@ export const DEFAULT_SETTINGS: Settings = {
   locate: true,
   sound: 'grand',
   pianoOut: false,
+  fingers: true,
 };

@@ -3,6 +3,7 @@ import { Game, type GameResult, type HudState } from './game';
 import { InputManager } from './input';
 import { importMidiFile } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
+import { LESSONS, LEVELS, type Lesson } from './lessons';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
 import { SOUNDS, Synth, type SoundId } from './synth';
 import { AppOutput } from './output';
@@ -115,7 +116,67 @@ function songCard(song: Song, removable: boolean): HTMLElement {
   return card;
 }
 
+/** Meilleures étoiles obtenues sur un morceau, toutes mains confondues */
+function bestStars(song: Song): number {
+  const best = loadBest();
+  return Math.max(best[`${song.id}:R`]?.stars ?? 0, best[`${song.id}:L`]?.stars ?? 0, best[`${song.id}:both`]?.stars ?? 0);
+}
+
+function lessonCard(l: Lesson, isNext: boolean): HTMLElement {
+  const stars = bestStars(l);
+  const hands = new Set(l.notes.map((n) => n.hand));
+  const handsLabel = hands.size === 2 ? 'Deux mains' : hands.has('L') ? 'Main gauche' : 'Main droite';
+  const card = document.createElement('button');
+  card.className = 'song-card lesson-card' + (isNext ? ' next' : '');
+  card.innerHTML = `
+    <div class="lnum"></div>
+    ${isNext ? '<div class="next-badge">À faire ensuite</div>' : ''}
+    <div class="song-title"></div>
+    <div class="song-sub"></div>
+    <div class="song-meta"></div>
+    <div class="song-stars">${'★'.repeat(stars)}<span>${'★'.repeat(3 - stars)}</span></div>`;
+  card.querySelector('.lnum')!.textContent = `${l.lesson.level}.${l.lesson.order}`;
+  card.querySelector('.song-title')!.textContent = l.title;
+  card.querySelector('.song-sub')!.textContent = l.lesson.goal;
+  card.querySelector('.song-meta')!.textContent = handsLabel;
+  card.addEventListener('click', () => openGame(l));
+  return card;
+}
+
+function renderLessons() {
+  const root = $('lessons');
+  root.replaceChildren();
+  let openDone = false;
+  for (const lv of LEVELS) {
+    const list = LESSONS.filter((l) => l.lesson.level === lv.id).sort((a, b) => a.lesson.order - b.lesson.order);
+    const done = list.filter((l) => bestStars(l) > 0).length;
+    const next = list.find((l) => bestStars(l) === 0);
+    const det = document.createElement('details');
+    det.className = 'level';
+    // on ouvre le premier niveau pas encore terminé
+    if (!openDone && done < list.length) {
+      det.open = true;
+      openDone = true;
+    }
+    const sum = document.createElement('summary');
+    sum.innerHTML = `
+      <div class="level-title"><span>Niveau ${lv.id}</span></div>
+      <div class="level-desc"></div>
+      <div class="level-progress"><div class="lp-txt"></div><div class="progress"><div></div></div></div>`;
+    sum.querySelector('.level-title')!.append(lv.title);
+    sum.querySelector('.level-desc')!.textContent = lv.desc;
+    sum.querySelector('.lp-txt')!.textContent = done === list.length ? '✓ Niveau terminé' : `${done} / ${list.length} réussies`;
+    (sum.querySelector('.progress > div') as HTMLElement).style.width = `${(done / list.length) * 100}%`;
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    grid.append(...list.map((l) => lessonCard(l, l === next)));
+    det.append(sum, grid);
+    root.append(det);
+  }
+}
+
 function renderLibrary() {
+  renderLessons();
   const b = $('builtin-list');
   b.replaceChildren(...BUILTIN_SONGS.map((s) => songCard(s, false)));
   const u = $('user-list');
@@ -419,9 +480,27 @@ function openGame(song: Song) {
   // Si le morceau n'a qu'une main, on la sélectionne automatiquement
   const hands = new Set(song.notes.map((n) => n.hand));
   if (hands.size === 1) settings.hands = hands.has('L') ? 'L' : 'R';
+  else if ('lesson' in song) settings.hands = 'both'; // une carte à deux mains se travaille à deux mains
   else if (settings.hands !== 'both' && !hands.has(settings.hands)) settings.hands = 'both';
   saveSettings(settings);
   $('game-title').textContent = song.title;
+  // conseil de la carte d'apprentissage, affiché avant de commencer
+  const tip = $('lesson-tip');
+  const info = (song as Partial<Lesson>).lesson;
+  tip.classList.toggle('hidden', !info);
+  tip.innerHTML = '';
+  if (info) {
+    const goal = document.createElement('b');
+    goal.textContent = info.goal;
+    tip.append(goal, document.createElement('br'), info.tip);
+    if (song.notes.some((n) => n.finger)) {
+      const legend = document.createElement('div');
+      legend.className = 'muted';
+      legend.style.marginTop = '6px';
+      legend.textContent = 'Doigts : 1 pouce · 2 index · 3 majeur · 4 annulaire · 5 auriculaire';
+      tip.append(legend);
+    }
+  }
   syncControls();
   show('game');
   startGame();
@@ -508,6 +587,7 @@ function syncControls() {
   $<HTMLInputElement>('opt-mysound').checked = settings.mySound;
   $<HTMLSelectElement>('opt-sound').value = settings.sound;
   $<HTMLInputElement>('opt-pianoout').checked = settings.pianoOut;
+  $<HTMLInputElement>('opt-fingers').checked = settings.fingers;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
@@ -557,6 +637,7 @@ $<HTMLInputElement>('opt-pianoout').addEventListener('change', (e) => {
   appOut.usePiano = (e.target as HTMLInputElement).checked;
   updateSettings({ pianoOut: appOut.usePiano });
 });
+$<HTMLInputElement>('opt-fingers').addEventListener('change', (e) => updateSettings({ fingers: (e.target as HTMLInputElement).checked }));
 $<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
   updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
 );

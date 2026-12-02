@@ -32,7 +32,12 @@
           </div>
         </div>
 
-        <h2>Pour commencer</h2>
+        <h2>🎓 Apprentissage</h2>
+        <p class="muted section-intro">Des exercices courts pour apprendre les bons gestes, du tout premier Do aux gammes sur deux octaves.
+          Les chiffres sur les notes indiquent le doigt à utiliser : 1 pouce, 2 index, 3 majeur, 4 annulaire, 5 auriculaire.</p>
+        <div id="lessons"></div>
+
+        <h2>Morceaux</h2>
         <div id="builtin-list" class="grid"></div>
 
         <h2>Mes morceaux</h2>
@@ -79,6 +84,7 @@
         <label class="toggle"><input type="checkbox" id="opt-wait" /> Mode attente</label>
         <label class="speed">Vitesse <input type="range" id="opt-speed" min="0.25" max="1.5" step="0.05" /> <span id="speed-val"></span></label>
         <label class="toggle"><input type="checkbox" id="opt-labels" /> Noms des notes</label>
+        <label class="toggle" title="1 pouce, 2 index, 3 majeur, 4 annulaire, 5 auriculaire"><input type="checkbox" id="opt-fingers" /> Doigtés</label>
         <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
         <label class="sound">Son <select id="opt-sound"></select> <span id="sound-state" class="muted"></span></label>
         <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
@@ -95,6 +101,7 @@
           <div class="card">
             <div class="big">🎹</div>
             <h2>Prête ?</h2>
+            <div id="lesson-tip" class="lesson-tip hidden"></div>
             <p>Appuie sur <b>n'importe quelle touche du piano</b> pour commencer.</p>
             <p class="muted">Touches bleues = main droite · Touches orange = main gauche.<br/>Le point bleu sur le clavier indique le Do central (Do 3), au milieu de ton piano.</p>
             <div class="actions">

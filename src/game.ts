@@ -489,7 +489,7 @@ export class Game {
     }
 
     // notes qui tombent
-    const hints = new Map<number, 'R' | 'L'>();
+    const hints = new Map<number, { hand: 'R' | 'L'; finger?: number }>();
     const nextPending = this.notes.find((n) => n.state === 'pending');
     for (const n of this.notes) {
       const yBottom = hitY - (n.time - this.t) * pps;
@@ -499,7 +499,7 @@ export class Game {
       if (yBottom < -10) break;
       if (n.midi < this.lo || n.midi > this.hi) continue;
 
-      if (this.phase !== 'locate' && n.state === 'pending' && nextPending && n.time - nextPending.time < 0.03) hints.set(n.midi, n.hand);
+      if (this.phase !== 'locate' && n.state === 'pending' && nextPending && n.time - nextPending.time < 0.03) hints.set(n.midi, { hand: n.hand, finger: n.finger });
 
       const g = this.keyGeom(n.midi, W);
       const pad = g.black ? 1 : 3;
@@ -527,6 +527,22 @@ export class Game {
         ctx.strokeStyle = col.dark;
         ctx.lineWidth = 2;
         ctx.stroke();
+      }
+      // doigté conseillé : pastille blanche en haut de la note
+      if (this.settings.fingers && n.finger && n.state !== 'hit' && w >= 12) {
+        const r = Math.min(9, w * 0.38);
+        const cy = yTop + r + 3;
+        if (cy + r < yClip - (this.settings.labels ? 15 : 2)) {
+          ctx.fillStyle = n.state === 'auto' ? 'rgba(255,255,255,0.55)' : '#ffffff';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = col.dark;
+          ctx.font = `800 ${Math.round(r * 1.3)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(n.finger), x + w / 2, cy + 0.5);
+        }
       }
       if (this.settings.labels && n.state !== 'hit' && w >= 14 && drawH >= 16) {
         ctx.fillStyle = n.state === 'auto' ? 'rgba(0,0,0,0.6)' : '#0b0e1d';
@@ -569,7 +585,7 @@ export class Game {
     W: number,
     top: number,
     kbH: number,
-    hints: Map<number, 'R' | 'L'>,
+    hints: Map<number, { hand: 'R' | 'L'; finger?: number }>,
     now: number,
     target?: number,
   ) {
@@ -588,7 +604,7 @@ export class Game {
       if (p === 'bad') return '#ff5d73';
       if (p === 'neutral') return '#b9c2ff';
       if (m === target) return mix(base, '#ffd34d', 0.45 + 0.4 * Math.sin(now / 150));
-      const hint = hints.get(m);
+      const hint = hints.get(m)?.hand;
       if (hint) {
         const k = 0.55 + 0.45 * Math.sin(now / 180);
         return mix(base, COLORS[hint].main, 0.35 + 0.4 * k);
@@ -628,6 +644,24 @@ export class Game {
       ctx.fillStyle = keyColor(m, '#1b1e2e');
       roundRect(ctx, g.x, top, g.w, blackH, 3);
       ctx.fill();
+    }
+    // doigt à utiliser, affiché sur la touche à jouer
+    if (this.settings.fingers) {
+      for (const [m, h] of hints) {
+        if (!h.finger || m < this.lo || m > this.hi) continue;
+        const g = this.keyGeom(m, W);
+        const r = Math.min(10, g.w * 0.4);
+        const cy = top + (g.black ? blackH * 0.72 : kbH * 0.34);
+        ctx.fillStyle = COLORS[h.hand].dark;
+        ctx.beginPath();
+        ctx.arc(g.x + g.w / 2, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${Math.round(r * 1.25)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(h.finger), g.x + g.w / 2, cy + 0.5);
+      }
     }
   }
 
