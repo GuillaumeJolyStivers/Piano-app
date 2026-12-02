@@ -79,9 +79,12 @@ npm run dev
 
 - [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
 - [x] Séparation des instruments (Demucs) dans le navigateur
-- [ ] App Mac (Tauri) avec MIDI natif
 - [x] Piano 16-bit style console SNES
 - [x] Mode écoute joué par le piano lui-même (sortie MIDI) — à confirmer sur le Startone FP-90
+- [x] Accompagnement MIDI : menu des pistes, instruments d'origine, batterie
+- [ ] **En cours** : affiner la conversion MP3 → morceau jouable (comparaison avec les MIDI d'origine de plusieurs albums)
+- [ ] Claviers avec moins de touches (61, 49, 37…) : choix du clavier, morceaux ramenés dans la tessiture disponible
+- [ ] Applications de bureau Mac, Windows et Linux (Tauri, MIDI natif) — à la fin, une fois la version web satisfaisante
 
 ## Crédits
 
