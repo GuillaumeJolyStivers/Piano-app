@@ -6,6 +6,7 @@ import { BUILTIN_SONGS } from './songs';
 import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
 import { SOUNDS, Synth, type SoundId } from './synth';
 import { AppOutput } from './output';
+import { conversionEnded, conversionStarted, releaseModels } from './models';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -261,6 +262,11 @@ $('convert-cancel').addEventListener('click', () => {
   stopPreview();
   dialog.close();
 });
+// fenêtre fermée : les données d'analyse (sorties de l'IA pour chaque piste) ne servent plus
+dialog.addEventListener('close', () => {
+  analysisResult = null;
+  previewSong = null;
+});
 dialog.addEventListener('cancel', (e) => {
   if (converting) e.preventDefault();
   else stopPreview();
@@ -316,6 +322,7 @@ $('convert-form').addEventListener('submit', async (e) => {
   $('convert-progress').classList.remove('hidden');
   $('convert-error').classList.add('hidden');
   try {
+    conversionStarted();
     const { analyzeAudio } = await import('./convert');
     const sep = $<HTMLInputElement>('convert-separate').checked;
     saveSeparatePref(sep);
@@ -338,6 +345,7 @@ $('convert-form').addEventListener('submit', async (e) => {
     el.textContent = (err as Error).message || 'La conversion a échoué.';
     el.classList.remove('hidden');
   } finally {
+    conversionEnded();
     converting = false;
     $<HTMLButtonElement>('convert-go').disabled = false;
     $<HTMLButtonElement>('convert-cancel').disabled = false;
@@ -354,6 +362,8 @@ function show(screen: 'library' | 'game') {
 let demo = false; // mode écoute (lecture automatique)
 
 function openGame(song: Song) {
+  // on joue : les modèles d'IA n'ont plus besoin d'occuper la mémoire
+  void releaseModels();
   current = song;
   demo = false;
   // Si le morceau n'a qu'une main, on la sélectionne automatiquement

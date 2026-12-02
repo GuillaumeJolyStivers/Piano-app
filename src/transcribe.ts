@@ -43,6 +43,18 @@ async function switchToCpu(): Promise<void> {
   await tf.ready();
 }
 
+/** Libère le modèle de détection des notes de la mémoire (petit, mais autant le rendre). */
+export async function releaseTranscriber(): Promise<void> {
+  const p = modelPromise;
+  modelPromise = null;
+  if (!p) return;
+  try {
+    (await p).dispose();
+  } catch {
+    // déjà libéré
+  }
+}
+
 export async function transcribe(
   audio: Float32Array,
   onProgress: (pct: number, slow: boolean) => void,
