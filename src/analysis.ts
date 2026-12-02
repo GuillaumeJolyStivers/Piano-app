@@ -231,7 +231,7 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * la basse pèse fort (en pop, elle joue presque toujours la fondamentale), les accords de septième
  * et sans tierce sont reconnus, mais un accord simple est préféré à score égal.
  */
-const CH = { bassW: 0.6, change: 0.35, sevenths: true, power: true, extPenalty: 0.06, dia: 0.08 };
+export const CH = { bassW: 0.6, change: 0.35, sevenths: true, power: true, extPenalty: 0.06, dia: 0.08, voiceW: 0.3 };
 
 /** Qualités d'accords reconnues : intervalles depuis la fondamentale */
 const QUALITIES: { q: ChordQuality; iv: number[]; minor: boolean }[] = [
@@ -373,6 +373,8 @@ export interface AnalyzeOptions {
   beats?: number[];
   /** Notes exactes (fichier MIDI) : pas de nettoyage, pistes mélodie/basse prises telles quelles */
   trusted?: boolean;
+  /** Attaques du signal audio (voir onsetEnvelope), pour mieux trouver les temps */
+  flux?: Float32Array;
 }
 
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOptions = {}): Analysis {
@@ -381,8 +383,8 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   // tempo, suivi des temps, puis remise de toutes les notes à tempo constant
   let beats = opts.beats;
   if (!beats || beats.length < 4) {
-    const est = estimateTempo(raw);
-    beats = trackBeats(raw, est.bpm, est.offset);
+    const est = estimateTempo(raw, opts.flux);
+    beats = trackBeats(raw, est.bpm, est.offset, opts.flux);
   }
   const bpm = averageBpm(beats);
   const warp = makeWarp(beats, bpm);
@@ -406,7 +408,15 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
     raw = raw.filter((n) => scale.has(n.midi % 12) || (n.amp ?? 1) > meanAmp * 1.1 || n.dur > 60 / bpm);
   }
   const duration = raw.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
-  const chords = detectChords(raw, bpm, offset, key, duration);
+  // Avec la piste chant séparée : les notes chantées (notes de passage, ornements) brouillent les
+  // accords. On les reconnaît dans le mélange (même note, même instant) et on les compte moins.
+  let vocalsOk: RawNote[] | undefined;
+  if (stems.vocals && !opts.trusted) {
+    const v = cleanStem(stems.vocals).filter((n) => n.midi >= 45);
+    if (stemShare(v, raw) >= 0.3) vocalsOk = v;
+  }
+  const chordInput = vocalsOk ? lessVoice(raw, vocalsOk, CH.voiceW) : raw;
+  const chords = detectChords(chordInput, bpm, offset, key, duration);
   resolveRelative(key, chords);
   // avec les temps du MIDI, le premier temps du fichier est un premier temps de mesure
   const downbeat = opts.beats ? warp.toMusic(beats[0]) + lead : detectDownbeat(raw, chords, bpm, offset);
@@ -425,15 +435,35 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   // Pistes séparées : chant → mélodie, basse → main gauche, seulement si elles sont fiables.
   // Sur un morceau sans chant, la piste « chant » ne contient que des restes d'autres instruments :
   // on la reconnaît à sa faible part de notes franches par rapport au mélange.
-  if (stems.vocals) {
-    const v = cleanStem(stems.vocals).filter((n) => n.midi >= 45);
-    if (stemShare(v, raw) >= 0.3) result.melodySrc = v;
-  }
+  if (vocalsOk) result.melodySrc = vocalsOk;
   if (stems.bass) {
     const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
     if (stemShare(b, raw) >= 0.25) result.bassSrc = b;
   }
   return result;
+}
+
+/** Notes du mélange qui sont aussi chantées (même hauteur, début proche) : poids réduit. */
+function lessVoice(raw: RawNote[], vocals: RawNote[], w: number): RawNote[] {
+  const byPitch = new Map<number, number[]>();
+  for (const v of vocals) {
+    if (!byPitch.has(v.midi)) byPitch.set(v.midi, []);
+    byPitch.get(v.midi)!.push(v.time);
+  }
+  for (const a of byPitch.values()) a.sort((x, y) => x - y);
+  const sung = (n: RawNote) => {
+    const a = byPitch.get(n.midi);
+    if (!a) return false;
+    let lo = 0;
+    let hi = a.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (a[m] < n.time - 0.08) lo = m + 1;
+      else hi = m;
+    }
+    return lo < a.length && a[lo] <= n.time + 0.08;
+  };
+  return raw.map((n) => (sung(n) ? { ...n, amp: (n.amp ?? 1) * w } : n));
 }
 
 /**

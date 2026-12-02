@@ -18,6 +18,125 @@ const RES = 0.01; // 10 ms
  */
 const TIGHTNESS = 1000;
 const REFINE_SIGMA = 0.05;
+/** Poids des attaques du signal audio (batterie comprise) face aux débuts de notes détectées.
+ * Désactivé (0) pour l'instant : les essais sur 4 morceaux ne montrent pas de gain net. */
+export const BEAT = { fluxW: 0, lowW: 2 };
+
+/**
+ * Courbe des attaques du signal audio (« flux spectral »), une valeur toutes les 10 ms.
+ * Contrairement aux notes détectées par l'IA, elle contient la batterie : la grosse caisse et la
+ * caisse claire marquent les temps même quand les autres instruments jouent à contretemps.
+ * Les graves (grosse caisse) comptent davantage.
+ */
+export function onsetEnvelope(audio: Float32Array, sampleRate: number): Float32Array {
+  const N = 1024;
+  const hop = sampleRate * RES;
+  const nFr = Math.max(0, Math.floor((audio.length - N) / hop));
+  const out = new Float32Array(nFr);
+  const win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+  const re = new Float64Array(N);
+  const im = new Float64Array(N);
+  const half = N / 2;
+  let prev = new Float64Array(half);
+  let cur = new Float64Array(half);
+  const lowBin = Math.max(2, Math.round((180 * N) / sampleRate));
+  for (let f = 0; f < nFr; f++) {
+    const st = Math.round(f * hop);
+    for (let i = 0; i < N; i++) {
+      re[i] = audio[st + i] * win[i];
+      im[i] = 0;
+    }
+    fft(re, im);
+    let all = 0;
+    let low = 0;
+    for (let k = 1; k < half; k++) {
+      cur[k] = Math.log1p(100 * Math.hypot(re[k], im[k]));
+      const d = cur[k] - prev[k];
+      if (d > 0) {
+        all += d;
+        if (k <= lowBin) low += d;
+      }
+    }
+    out[f] = all / half + (BEAT.lowW * low) / lowBin;
+    [prev, cur] = [cur, prev];
+  }
+  // on retire la moyenne locale (0,5 s) : seules les attaques qui ressortent comptent
+  // la trame f couvre [f·hop, f·hop + N] : une attaque y est vue autour de son centre (N/2 plus tard)
+  const lag = Math.round(N / 2 / hop);
+  out.copyWithin(lag, 0, nFr - lag);
+  out.fill(0, 0, lag);
+  const pre = new Float64Array(nFr + 1);
+  for (let i = 0; i < nFr; i++) pre[i + 1] = pre[i] + out[i];
+  const sm = new Float32Array(nFr);
+  const W = 25;
+  for (let i = 0; i < nFr; i++) {
+    const a = Math.max(0, i - W);
+    const b = Math.min(nFr, i + W + 1);
+    sm[i] = Math.max(0, out[i] - (pre[b] - pre[a]) / (b - a));
+  }
+  return sm;
+}
+
+/** Transformée de Fourier rapide (en place, taille puissance de 2). */
+function fft(re: Float64Array, im: Float64Array) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wr = Math.cos(ang);
+    const wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1;
+      let ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k;
+        const b = a + len / 2;
+        const tr = re[b] * cr - im[b] * ci;
+        const ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr;
+        im[b] = im[a] - ti;
+        re[a] += tr;
+        im[a] += ti;
+        const nr = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr;
+        cr = nr;
+      }
+    }
+  }
+}
+
+/** Courbe normalisée (écart type 1) */
+function normalize(env: ArrayLike<number>, len: number): Float64Array {
+  const o = new Float64Array(len);
+  let mean = 0;
+  for (let i = 0; i < len; i++) mean += env[i] ?? 0;
+  mean /= len || 1;
+  let sd = 0;
+  for (let i = 0; i < len; i++) sd += ((env[i] ?? 0) - mean) ** 2;
+  sd = Math.sqrt(sd / (len || 1)) || 1;
+  for (let i = 0; i < len; i++) o[i] = (env[i] ?? 0) / sd;
+  return o;
+}
+
+/** Notes + attaques audio, sur la même échelle */
+function combined(notes: RawNote[], flux?: Float32Array): Float64Array {
+  const env = envelope(notes);
+  const len = Math.max(env.length, flux?.length ?? 0);
+  const a = normalize(env, len);
+  if (!flux || !BEAT.fluxW) return a;
+  const b = normalize(flux, len);
+  for (let i = 0; i < len; i++) a[i] += BEAT.fluxW * b[i];
+  return a;
+}
 
 function envelope(notes: RawNote[]): Float32Array {
   const len = Math.ceil(((notes[notes.length - 1]?.time ?? 0) + 2) / RES);
@@ -48,9 +167,9 @@ function gridFit(notes: RawNote[], step: number, phase: number, total: number, s
   return (fit - chance) / total;
 }
 
-export function estimateTempo(notes: RawNote[]): { bpm: number; offset: number } {
+export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: number; offset: number } {
   if (notes.length < 8) return { bpm: 100, offset: 0 };
-  const sm = envelope(notes);
+  const sm = combined(notes, flux);
   const len = sm.length;
   // autocorrélation sur 50-200 BPM
   const acf: [number, number][] = [];
@@ -108,17 +227,10 @@ export function estimateTempo(notes: RawNote[]): { bpm: number; offset: number }
 }
 
 /** Temps successifs (en secondes), par programmation dynamique. */
-export function trackBeats(notes: RawNote[], bpm: number, offset: number): number[] {
-  const env = envelope(notes);
-  const len = env.length;
+export function trackBeats(notes: RawNote[], bpm: number, offset: number, flux?: Float32Array): number[] {
+  const o = combined(notes, flux);
+  const len = o.length;
   const P = 60 / bpm / RES;
-  let mean = 0;
-  for (const v of env) mean += v;
-  mean /= len;
-  let sd = 0;
-  for (const v of env) sd += (v - mean) ** 2;
-  sd = Math.sqrt(sd / len) || 1;
-  const o = Array.from(env, (v) => v / sd);
   const TIGHT = TIGHTNESS;
   const score = new Float64Array(len);
   const back = new Int32Array(len).fill(-1);
