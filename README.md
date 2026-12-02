@@ -15,7 +15,8 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   mini-carte des 88 touches qui montre où se trouve la zone jouée.
 - **Repérage avant de jouer** : trouver la note la plus grave puis la plus aiguë du morceau,
   avec des indications « plus à gauche / plus à droite ».
-- **Sonorités** : piano à queue (vrais enregistrements), piano électrique, synthé lead,
+- **Sonorités** : piano à queue (vrais enregistrements), piano 16-bit style SNES (échantillons
+  courts à 16 kHz, compression par blocs façon BRR, boucle et écho de console), piano électrique, synthé lead,
   synthé nappe, synthé rétro 8-bit et orgue, pour l'accompagnement et, si on le souhaite,
   pour les notes jouées (en baissant le volume du piano).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
@@ -51,7 +52,8 @@ npm run dev
 - [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
 - [x] Séparation des instruments (Demucs) dans le navigateur
 - [ ] App Mac (Tauri) avec MIDI natif
-- [ ] Plus de sonorités, dont un piano 16-bit style console SNES
+- [x] Piano 16-bit style console SNES
+- [ ] Encore plus de sonorités
 - [ ] Mode écoute joué par le piano lui-même : envoyer les notes au piano en MIDI (USB) pour qu'il les joue
   avec ses propres sons, au lieu des haut-parleurs de l'ordinateur (à vérifier : réception MIDI du Startone FP-90)
 

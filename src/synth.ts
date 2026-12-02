@@ -3,10 +3,11 @@
  * Sert à l'accompagnement (main non travaillée) et, si activé, au son des touches jouées.
  */
 
-export type SoundId = 'grand' | 'epiano' | 'lead' | 'pad' | 'retro' | 'organ';
+export type SoundId = 'grand' | 'snes' | 'epiano' | 'lead' | 'pad' | 'retro' | 'organ';
 
 export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: 'grand', label: 'Piano à queue' },
+  { id: 'snes', label: 'Piano 16-bit (style SNES)' },
   { id: 'epiano', label: 'Piano électrique' },
   { id: 'lead', label: 'Synthé lead' },
   { id: 'pad', label: 'Synthé nappe' },
@@ -34,6 +35,10 @@ export class Synth {
   private voices = new Map<number, Voice>();
   private sound: SoundId = 'grand';
   private samples = new Map<number, { buf: AudioBuffer; offset: number }>();
+  /** Échantillons « 16-bit » dérivés du piano à queue (courts, 16 kHz, compressés, bouclés) */
+  private snesSamples = new Map<number, { buf: AudioBuffer; loopStart: number; loopEnd: number }>();
+  private snesPromise: Promise<void> | null = null;
+  private echoSend: GainNode | null = null;
   private loadPromise: Promise<void> | null = null;
   loadState: LoadState = 'idle';
   onLoadState: (s: LoadState, pct: number) => void = () => {};
@@ -54,6 +59,20 @@ export class Synth {
       this.reverbSend = ctx.createGain();
       this.reverbSend.gain.value = 0.22;
       this.reverbSend.connect(conv).connect(this.master);
+      // écho de console 16-bit : retard avec réinjection, assombri à chaque répétition
+      const delay = ctx.createDelay(1);
+      delay.delayTime.value = 0.19;
+      const fb = ctx.createGain();
+      fb.gain.value = 0.38;
+      const dark = ctx.createBiquadFilter();
+      dark.type = 'lowpass';
+      dark.frequency.value = 2800;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.32;
+      this.echoSend = ctx.createGain();
+      this.echoSend.connect(delay);
+      delay.connect(dark).connect(fb).connect(delay);
+      dark.connect(wet).connect(this.master);
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
@@ -63,12 +82,14 @@ export class Synth {
   unlock() {
     this.ensure();
     if (this.sound === 'grand') void this.loadSamples();
+    if (this.sound === 'snes') void this.loadSnes();
   }
 
   setSound(id: SoundId) {
     this.allOff();
     this.sound = id;
     if (id === 'grand' && this.ctx) void this.loadSamples();
+    if (id === 'snes' && this.ctx) void this.loadSnes();
   }
 
   getSound() {
@@ -127,6 +148,9 @@ export class Synth {
       case 'pad': voice = this.pad(ctx, midi, v, now); break;
       case 'retro': voice = this.retro(ctx, midi, v, now); break;
       case 'organ': voice = this.organ(ctx, midi, v, now); break;
+      case 'snes':
+        voice = this.snesSamples.size ? this.snes(ctx, midi, v, now) : this.softPiano(ctx, midi, v, now);
+        break;
     }
     this.voices.set(midi, voice);
     if (duration !== undefined) {
@@ -155,7 +179,38 @@ export class Synth {
     this.ensure();
     const play = () => [60, 64, 67, 72].forEach((m, i) => setTimeout(() => this.noteOn(m, 85, 0.5), i * 180));
     if (this.sound === 'grand' && this.loadState !== 'ready') void this.loadSamples().then(play);
+    else if (this.sound === 'snes' && !this.snesSamples.size) void this.loadSnes().then(play);
     else play();
+  }
+
+  /**
+   * Fabrique les échantillons « 16-bit » à partir des enregistrements du piano à queue, à la
+   * manière des consoles de jeux 16 bits : son raccourci, rééchantillonné à 16 kHz, compressé par
+   * blocs de 16 échantillons (ce qui ajoute un léger grain), puis une courte boucle tenue.
+   */
+  loadSnes(): Promise<void> {
+    if (this.snesPromise) return this.snesPromise;
+    this.snesPromise = this.loadSamples().then(async () => {
+      if (this.loadState !== 'ready') throw new Error('échantillons indisponibles');
+      const RATE = 16000;
+      const LOOP_AT = 0.32; // la boucle commence après l'attaque
+      for (const [midi, { buf, offset }] of this.samples) {
+        const len = Math.ceil(0.62 * RATE);
+        const off = new OfflineAudioContext(1, len, RATE);
+        const src = off.createBufferSource();
+        src.buffer = buf;
+        src.connect(off.destination);
+        src.start(0, offset);
+        const rendered = await off.startRendering();
+        brrCrush(rendered.getChannelData(0));
+        // boucle d'un nombre entier de périodes de la note (≈ 40 ms) pour éviter les clics
+        const period = 1 / mtof(midi);
+        const loopLen = Math.max(1, Math.round(0.04 / period)) * period;
+        this.snesSamples.set(midi, { buf: rendered, loopStart: LOOP_AT, loopEnd: Math.min(LOOP_AT + loopLen, rendered.duration - 0.005) });
+      }
+    });
+    this.snesPromise.catch(() => (this.snesPromise = null));
+    return this.snesPromise;
   }
 
   // ---------- Branchements communs ----------
@@ -210,6 +265,32 @@ export class Synth {
         this.stopAll([src], Math.max(now, t) + 1);
       },
     };
+  }
+
+  /** Piano 16-bit : échantillon court et bouclé, enveloppe ADSR, écho de console. */
+  private snes(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    let best = 60;
+    let dBest = 999;
+    for (const m of this.snesSamples.keys()) {
+      const d = Math.abs(m - midi);
+      if (d < dBest) { dBest = d; best = m; }
+    }
+    const s = this.snesSamples.get(best)!;
+    const src = ctx.createBufferSource();
+    src.buffer = s.buf;
+    src.loop = true;
+    src.loopStart = s.loopStart;
+    src.loopEnd = s.loopEnd;
+    src.playbackRate.value = Math.pow(2, (midi - best) / 12);
+    const g = this.out(ctx, 0.25);
+    g.connect(this.echoSend!);
+    const amp = 0.35 + v * 0.75; // nuance plus « plate » que le vrai piano, comme sur console
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(amp * 0.55, now + 0.05, 0.25); // déclin vers le maintien
+    g.gain.setTargetAtTime(0, now + 0.6, 1.6); // le maintien s'éteint doucement
+    src.connect(g);
+    src.start(now);
+    return { release: (t) => this.releaseEnv(g, [src], now, t, 0.05) };
   }
 
   /** Piano synthétique, utilisé pendant le chargement des échantillons. */
@@ -411,4 +492,32 @@ function makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBu
     for (let i = 0; i < len; i++) d[i] = rnd() * Math.pow(1 - i / len, decay);
   }
   return buf;
+}
+
+/**
+ * Imite la compression des consoles 16 bits (BRR) : le son est découpé en blocs de 16 échantillons.
+ * Chaque échantillon est prédit à partir du précédent (filtre 15/16) et seule la différence est
+ * stockée sur 4 bits, avec une échelle par bloc (puissance de 2). Cela donne le léger grain et le
+ * côté un peu étouffé des pianos de jeux de cette époque, sans devenir aussi grossier qu'un son 8 bits.
+ */
+function brrCrush(d: Float32Array) {
+  const LEVELS = 8; // 4 bits signés : de -8 à +7
+  const K = 15 / 16;
+  let prev = 0; // dernier échantillon reconstruit
+  for (let i = 0; i < d.length; i += 16) {
+    const end = Math.min(d.length, i + 16);
+    // échelle du bloc d'après les différences à coder
+    let peak = 0;
+    let p = prev;
+    for (let k = i; k < end; k++) {
+      peak = Math.max(peak, Math.abs(d[k] - K * p));
+      p = d[k];
+    }
+    const scale = peak < 1e-6 ? 1e-6 : Math.pow(2, Math.ceil(Math.log2(peak / (LEVELS - 1))));
+    for (let k = i; k < end; k++) {
+      const q = Math.max(-LEVELS, Math.min(LEVELS - 1, Math.round((d[k] - K * prev) / scale)));
+      prev = Math.max(-1, Math.min(1, K * prev + q * scale));
+      d[k] = prev;
+    }
+  }
 }
