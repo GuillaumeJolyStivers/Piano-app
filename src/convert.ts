@@ -1,4 +1,4 @@
-import { analyze, arrangeSong, keyName, notesFromModel, type Analysis } from './analysis';
+import { analyze, arrangeSong, keyName, notesFromModel, stemSensitivity, type Analysis } from './analysis';
 import { estimateLevel, type Difficulty } from './arrange';
 import type { Song } from './types';
 
@@ -107,8 +107,8 @@ export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems'>,
   if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
   const stems = a.stems
     ? {
-        vocals: notesFromModel(a.stems.vocals.frames, a.stems.vocals.onsets, sensitivity),
-        bass: notesFromModel(a.stems.bass.frames, a.stems.bass.onsets, sensitivity),
+        vocals: notesFromModel(a.stems.vocals.frames, a.stems.vocals.onsets, stemSensitivity(sensitivity, 'vocals')),
+        bass: notesFromModel(a.stems.bass.frames, a.stems.bass.onsets, stemSensitivity(sensitivity, 'bass')),
       }
     : {};
   return { frames: a.frames, onsets: a.onsets, stems: a.stems, sensitivity, analysis: analyze(raw, stems) };

@@ -51,6 +51,7 @@ npm run dev
 - [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
 - [x] Séparation des instruments (Demucs) dans le navigateur
 - [ ] App Mac (Tauri) avec MIDI natif
+- [ ] Plus de sonorités, dont un piano 16-bit style console SNES
 
 ## Crédits
 

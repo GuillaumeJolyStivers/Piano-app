@@ -301,9 +301,21 @@ export interface StemNotes {
   bass?: RawNote[];
 }
 
-/** Nettoyage d'une piste séparée (même traitement que le mélange) */
+/**
+ * Nettoyage d'une piste séparée : elle est propre (un seul instrument), donc on ne retire que les
+ * notes vraiment très faibles, pour ne pas créer de trous.
+ */
 function cleanStem(notes: RawNote[]): RawNote[] {
-  return dropQuiet(removeGhosts(mergeFragments(notes)));
+  const merged = removeGhosts(mergeFragments(notes));
+  if (merged.length < 10) return merged;
+  const amps = merged.map((n) => n.amp ?? 0).sort((x, y) => x - y);
+  const floor = amps[Math.floor(amps.length * 0.05)] * 0.9;
+  return merged.filter((n) => (n.amp ?? 0) >= floor && n.dur >= 0.06);
+}
+
+/** Les pistes séparées étant propres, l'IA peut y être plus sensible sans fausses notes. */
+export function stemSensitivity(base: number, stem: 'vocals' | 'bass'): number {
+  return Math.min(1, base + (stem === 'bass' ? 0.3 : 0.2));
 }
 
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
@@ -425,7 +437,8 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
         let s = p.score;
         if (opt) {
           s += base(opt);
-          if (p.last !== null) {
+          // après un silence (nouvelle phrase), le saut depuis la phrase précédente ne compte pas
+          if (p.last !== null && opt.time - p.lastEnd < beat * 2) {
             const jump = Math.abs(opt.midi - p.last);
             s -= Math.max(0, jump - 2) * 0.025 + (jump > 12 ? 0.35 : 0);
             // la note de mélodie précédente sonne encore : on ne la coupe pas pour une note plus faible
@@ -505,6 +518,7 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     for (const n of right) n.midi = fold(n.midi + oct, lo, hi);
   }
   legato(right, beat * 4);
+  fillGaps(right, beat);
   if (difficulty === 'easy') return { notes: right, transpose: shift };
 
   // --- main gauche : basse (piste de basse séparée) ou fondamentale des accords
@@ -512,12 +526,29 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   const lhLo = 41; // Fa1
   const lhHi = 55; // Sol2
   if (a.bassSrc && a.bassSrc.length) {
+    // Pour chaque créneau : la note de basse qui sonne à ce moment (même commencée avant) ou qui
+    // démarre dans la première moitié du créneau ; à défaut, la fondamentale de l'accord.
+    // Ainsi, la main gauche ne laisse pas de trou tant que la musique joue.
     const bassStep = difficulty === 'medium' ? beat * 2 : beat;
-    for (let t = a.downbeat; t < a.duration; t += bassStep) {
-      const inWin = a.bassSrc.filter((n) => n.time >= t - 0.06 && n.time < t + bassStep - 0.06);
-      if (!inWin.length) continue;
-      const pick = inWin.reduce((x, y) => ((y.amp ?? 1) * y.dur > (x.amp ?? 1) * x.dur ? y : x));
-      left.push({ midi: fold(pick.midi + shift, lhLo, lhHi), time: quantizeTime(pick.time, a.bpm, a.offset, 2), dur: bassStep, hand: 'L' });
+    const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
+    for (let t = a.downbeat; t < a.duration - 0.05; t += bassStep) {
+      const cands = a.bassSrc.filter(
+        (n) => (n.time <= t + 0.06 && n.time + n.dur > t + 0.1) || (n.time > t - 0.06 && n.time < t + bassStep * 0.5),
+      );
+      let midi: number | null = null;
+      if (cands.length) {
+        const w = (n: RawNote) => (n.amp ?? 1) * (Math.min(n.time + n.dur, t + bassStep) - Math.max(n.time, t));
+        midi = cands.reduce((x, y) => (w(y) > w(x) ? y : x)).midi;
+      } else if (hasSound(t, bassStep)) {
+        const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
+        if (c) midi = c.root + 36;
+      }
+      if (midi === null) continue;
+      midi = fold(midi + shift, lhLo, lhHi);
+      const prev = left[left.length - 1];
+      // même note que le créneau précédent : on la tient au lieu de la rejouer (plus simple à jouer)
+      if (prev && prev.midi === midi && Math.abs(prev.time + prev.dur - t) < 0.05 && prev.dur < bar - 0.01) prev.dur += bassStep;
+      else left.push({ midi, time: t, dur: bassStep, hand: 'L' });
     }
   } else {
     // Mesure par mesure, à partir du premier temps : la fondamentale de l'accord.
@@ -584,6 +615,17 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
 }
 
 /** Durées : chaque note s'arrête avant la suivante de la même main (sauf accords). */
+/** Prolonge une note jusqu'à la suivante si le blanc entre les deux est court (< 1 temps). */
+function fillGaps(notes: Note[], beat: number) {
+  for (let i = 0; i + 1 < notes.length; i++) {
+    let j = i + 1;
+    while (j < notes.length && notes[j].time - notes[i].time < 1e-3) j++;
+    if (j >= notes.length) break;
+    const gap = notes[j].time - (notes[i].time + notes[i].dur);
+    if (gap > 0 && gap < beat) notes[i].dur = (notes[j].time - notes[i].time) * 0.95;
+  }
+}
+
 function legato(notes: Note[], maxDur: number, chordsOk = false) {
   notes.sort((x, y) => x.time - y.time || x.midi - y.midi);
   for (let i = 0; i < notes.length; i++) {
