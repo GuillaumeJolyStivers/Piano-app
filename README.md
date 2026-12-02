@@ -26,6 +26,11 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   tonalité, tempo, premier temps de la mesure, accords, mélodie suivie de façon continue.
   Avant d'enregistrer, on choisit la difficulté (facile / moyen / complet), la transposition
   dans une tonalité facile et la sensibilité, et on écoute le résultat.
+- **Séparation des instruments** (option « qualité maximale ») : le modèle HTDemucs isole le chant,
+  la basse et la batterie avant la détection des notes. La mélodie vient du chant, la main gauche
+  de la basse. Le modèle (180 Mo) est téléchargé une fois depuis Hugging Face, vérifié par son
+  empreinte SHA-256 puis gardé dans le cache du navigateur. Calcul sur la carte graphique (WebGPU)
+  ou, à défaut, sur le processeur.
 
 ## Utilisation
 
@@ -44,10 +49,13 @@ npm run dev
 ## Feuille de route
 
 - [x] Étape 1 : web app (jeu, MIDI, import MIDI, conversion audio dans le navigateur)
-- [ ] Étape 2 : app Mac (Tauri) avec MIDI natif et conversion de qualité supérieure
-  (séparation des instruments avec Demucs avant la transcription)
+- [x] Séparation des instruments (Demucs) dans le navigateur
+- [ ] App Mac (Tauri) avec MIDI natif
 
 ## Crédits
 
 - Échantillons de piano : paquet npm [`tonejs-instrument-piano-mp3`](https://www.npmjs.com/package/tonejs-instrument-piano-mp3) (licence MIT).
 - Transcription audio → notes : [Basic Pitch](https://github.com/spotify/basic-pitch-ts) de Spotify (licence Apache 2.0).
+- Séparation des instruments : [HTDemucs](https://github.com/facebookresearch/demucs) de Meta (licence MIT),
+  version ONNX et code de pré/post-traitement de [demucs-web](https://github.com/timcsy/demucs-web) (licence MIT),
+  exécutés avec [ONNX Runtime Web](https://onnxruntime.ai) (licence MIT).

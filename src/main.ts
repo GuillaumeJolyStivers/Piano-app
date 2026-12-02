@@ -143,6 +143,13 @@ let analysisResult: import('./convert').AudioAnalysis | null = null;
 let previewSong: Song | null = null;
 const previewTimers: number[] = [];
 
+function loadSeparatePref(): boolean {
+  try { return localStorage.getItem('pr.separate.v1') === '1'; } catch { return false; }
+}
+function saveSeparatePref(v: boolean) {
+  try { localStorage.setItem('pr.separate.v1', v ? '1' : '0'); } catch { /* sans importance */ }
+}
+
 function stopPreview() {
   previewTimers.splice(0).forEach((t) => clearTimeout(t));
   synth.allOff();
@@ -195,6 +202,13 @@ async function refreshArrangement() {
   tile('Tempo', `${a.bpm} BPM`);
   tile('Durée', fmtTime(a.duration));
   tile('Accords', seq.slice(0, 16).join(' · ') + (seq.length > 16 ? ' …' : ''), 'chords');
+  if (analysisResult.stems) {
+    tile(
+      'Instruments séparés',
+      `Mélodie : ${a.melodySrc ? 'chant' : 'instruments (pas de chant détecté)'} · Main gauche : ${a.bassSrc ? 'basse' : 'accords'}`,
+      'chords',
+    );
+  }
   $('easykey-info').textContent = shift
     ? `(${keyName(a.key)} → ${keyName(a.key, shift)})`
     : '(déjà dans une tonalité facile)';
@@ -219,6 +233,13 @@ $<HTMLInputElement>('audio-file').addEventListener('change', (e) => {
   $('convert-step1').classList.remove('hidden');
   $<HTMLInputElement>('convert-sens').value = '0.5';
   $('convert-go').textContent = 'Analyser';
+  $<HTMLInputElement>('convert-separate').checked = loadSeparatePref();
+  void import('./separate').then(async ({ isModelCached }) => {
+    const hasGpu = 'gpu' in navigator;
+    $('separate-info').textContent = (await isModelCached())
+      ? `Modèle déjà téléchargé.${hasGpu ? '' : ' Sans carte graphique compatible, cela peut prendre plusieurs minutes.'}`
+      : 'La première fois, le navigateur télécharge le modèle (180 Mo), puis le garde. Compte 1 à 3 minutes par chanson.';
+  });
   $<HTMLButtonElement>('convert-go').disabled = false;
   dialog.showModal();
 });
@@ -284,10 +305,16 @@ $('convert-form').addEventListener('submit', async (e) => {
   $('convert-error').classList.add('hidden');
   try {
     const { analyzeAudio } = await import('./convert');
-    analysisResult = await analyzeAudio(pendingAudio, (stage, pct) => {
-      $('convert-stage').textContent = `${stage} ${Math.round(pct * 100)}%`;
-      $('convert-fill').style.width = `${pct * 100}%`;
-    });
+    const sep = $<HTMLInputElement>('convert-separate').checked;
+    saveSeparatePref(sep);
+    analysisResult = await analyzeAudio(
+      pendingAudio,
+      (stage, pct) => {
+        $('convert-stage').textContent = `${stage} ${Math.round(pct * 100)}%`;
+        $('convert-fill').style.width = `${pct * 100}%`;
+      },
+      sep,
+    );
     $('convert-progress').classList.add('hidden');
     $('convert-step1').classList.add('hidden');
     $('convert-step2').classList.remove('hidden');

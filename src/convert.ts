@@ -6,66 +6,112 @@ export type Progress = (stage: string, pct: number) => void;
 
 const SAMPLE_RATE = 22050; // fréquence attendue par Basic Pitch
 
-async function decodeToMono22k(file: File): Promise<Float32Array> {
+async function decodeFile(file: File): Promise<AudioBuffer> {
   const buf = await file.arrayBuffer();
   const ctx = new AudioContext();
-  let decoded: AudioBuffer;
   try {
-    decoded = await ctx.decodeAudioData(buf);
+    return await ctx.decodeAudioData(buf);
   } catch {
     throw new Error("Impossible de lire ce fichier audio. Essaie un MP3, M4A ou WAV.");
   } finally {
     void ctx.close();
   }
-  const length = Math.ceil(decoded.duration * SAMPLE_RATE);
-  const off = new OfflineAudioContext(1, length, SAMPLE_RATE);
-  const src = off.createBufferSource();
-  src.buffer = decoded;
-  src.connect(off.destination);
-  src.start();
-  const rendered = await off.startRendering();
-  return rendered.getChannelData(0);
 }
 
-export interface AudioAnalysis {
+/** Rééchantillonne (et mélange en mono si channels = 1) avec le moteur audio du navigateur. */
+async function render(buffer: AudioBuffer, rate: number, channels: number): Promise<AudioBuffer> {
+  const off = new OfflineAudioContext(channels, Math.ceil(buffer.duration * rate), rate);
+  const src = off.createBufferSource();
+  src.buffer = buffer;
+  src.connect(off.destination);
+  src.start();
+  return off.startRendering();
+}
+
+async function monoTo22k(data: Float32Array, rate: number): Promise<Float32Array> {
+  const b = new AudioBuffer({ length: data.length, sampleRate: rate, numberOfChannels: 1 });
+  b.getChannelData(0).set(data);
+  return (await render(b, SAMPLE_RATE, 1)).getChannelData(0);
+}
+
+interface ModelOutput {
   frames: number[][];
   onsets: number[][];
+}
+
+export interface AudioAnalysis extends ModelOutput {
   sensitivity: number;
   analysis: Analysis;
+  /** Sorties de l'IA pour les pistes séparées (chant, basse), si la séparation a été faite */
+  stems?: { vocals: ModelOutput; bass: ModelOutput };
 }
 
 /**
- * Étape lente, faite une seule fois : décodage + transcription par l'IA + analyse musicale
- * (tonalité, tempo, accords). Le résultat permet ensuite de réarranger instantanément.
+ * Étape lente, faite une seule fois : décodage, séparation des instruments (facultative),
+ * transcription par l'IA et analyse musicale. Le résultat permet ensuite de réarranger
+ * instantanément.
  */
-export async function analyzeAudio(file: File, onProgress: Progress): Promise<AudioAnalysis> {
-  onProgress('Lecture du fichier…', 0.02);
-  const audio = await decodeToMono22k(file);
-  const seconds = audio.length / SAMPLE_RATE;
-  if (seconds > 8 * 60) throw new Error('Le morceau est trop long (8 minutes maximum).');
-
-  onProgress("Chargement de l'IA de transcription…", 0.05);
+export async function analyzeAudio(file: File, onProgress: Progress, separateStems = false): Promise<AudioAnalysis> {
+  onProgress('Lecture du fichier…', 0.01);
+  const decoded = await decodeFile(file);
+  if (decoded.duration > 8 * 60) throw new Error('Le morceau est trop long (8 minutes maximum).');
   const { transcribe } = await import('./transcribe');
-  const { frames, onsets, backend } = await transcribe(audio, (p, slow) =>
-    onProgress(
-      slow
-        ? 'Détection des notes (mode de secours sur le processeur, plus lent)…'
-        : 'Écoute du morceau et détection des notes…',
-      0.08 + p * 0.85,
-    ),
+  const listen = (from: number, to: number, label: string) => (p: number, slow: boolean) =>
+    onProgress(slow ? `${label} (mode de secours, plus lent)…` : `${label}…`, from + p * (to - from));
+
+  if (!separateStems) {
+    const audio = (await render(decoded, SAMPLE_RATE, 1)).getChannelData(0);
+    onProgress("Chargement de l'IA de transcription…", 0.05);
+    const out = await transcribe(audio, listen(0.08, 0.93, 'Écoute du morceau et détection des notes'));
+    console.info(`Transcription terminée (calcul : ${out.backend})`);
+    onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.95);
+    const result = reanalyze({ frames: out.frames, onsets: out.onsets }, 0.5);
+    onProgress('Terminé !', 1);
+    return result;
+  }
+
+  // --- Séparation des instruments
+  const { separate, SEPARATION_RATE, isModelCached } = await import('./separate');
+  const cached = await isModelCached();
+  const sepFrom = cached ? 0.04 : 0.3;
+  const stereo = await render(decoded, SEPARATION_RATE, 2);
+  const stems = await separate(stereo.getChannelData(0), stereo.getChannelData(1), (stage, p, detail) => {
+    if (stage === 'download') onProgress(`Téléchargement du modèle de séparation (une seule fois) : ${detail}`, 0.02 + p * 0.27);
+    else if (stage === 'load') onProgress('Préparation du modèle de séparation…', sepFrom - 0.01);
+    else onProgress(`Séparation des instruments : segment ${detail}…`, sepFrom + p * (0.7 - sepFrom));
+  });
+  console.info(`Séparation terminée (calcul : ${stems.device})`);
+
+  // mélange sans batterie, pour la tonalité, le tempo et les accords
+  const noDrums = new Float32Array(stems.vocals.length);
+  for (let i = 0; i < noDrums.length; i++) noDrums[i] = stems.vocals[i] + stems.bass[i] + stems.other[i];
+  const mix = await transcribe(await monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.8, 'Détection des notes (tous les instruments sauf la batterie)'));
+  const vocals = await transcribe(await monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.8, 0.88, 'Détection de la mélodie chantée'));
+  const bass = await transcribe(await monoTo22k(stems.bass, SEPARATION_RATE), listen(0.88, 0.96, 'Détection de la ligne de basse'));
+  onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.97);
+  const result = reanalyze(
+    {
+      frames: mix.frames,
+      onsets: mix.onsets,
+      stems: { vocals: { frames: vocals.frames, onsets: vocals.onsets }, bass: { frames: bass.frames, onsets: bass.onsets } },
+    },
+    0.5,
   );
-  console.info(`Transcription terminée (calcul : ${backend})`);
-  onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.95);
-  const result = reanalyze({ frames, onsets, sensitivity: 0.5 } as AudioAnalysis, 0.5);
   onProgress('Terminé !', 1);
   return result;
 }
 
 /** Relance l'analyse avec une autre sensibilité (rapide : l'IA n'est pas relancée). */
-export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets'>, sensitivity: number): AudioAnalysis {
+export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems'>, sensitivity: number): AudioAnalysis {
   const raw = notesFromModel(a.frames, a.onsets, sensitivity);
   if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
-  return { frames: a.frames, onsets: a.onsets, sensitivity, analysis: analyze(raw) };
+  const stems = a.stems
+    ? {
+        vocals: notesFromModel(a.stems.vocals.frames, a.stems.vocals.onsets, sensitivity),
+        bass: notesFromModel(a.stems.bass.frames, a.stems.bass.onsets, sensitivity),
+      }
+    : {};
+  return { frames: a.frames, onsets: a.onsets, stems: a.stems, sensitivity, analysis: analyze(raw, stems) };
 }
 
 /** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */

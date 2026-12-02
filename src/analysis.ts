@@ -296,7 +296,17 @@ export function detectChords(notes: RawNote[], bpm: number, offset: number, key:
 // Analyse complète
 // ---------------------------------------------------------------------------
 
-export function analyze(rawIn: RawNote[]): Analysis {
+export interface StemNotes {
+  vocals?: RawNote[];
+  bass?: RawNote[];
+}
+
+/** Nettoyage d'une piste séparée (même traitement que le mélange) */
+function cleanStem(notes: RawNote[]): RawNote[] {
+  return dropQuiet(removeGhosts(mergeFragments(notes)));
+}
+
+export function analyze(rawIn: RawNote[], stems: StemNotes = {}): Analysis {
   let raw = dropQuiet(removeGhosts(mergeFragments(rawIn)));
   if (!raw.length) raw = rawIn;
   const { bpm, offset } = estimateTempo(raw);
@@ -309,8 +319,41 @@ export function analyze(rawIn: RawNote[]): Analysis {
   }
   const duration = raw.reduce((m, n) => Math.max(m, n.time + n.dur), 0);
   const chords = detectChords(raw, bpm, offset, key, duration);
+  resolveRelative(key, chords);
   const downbeat = detectDownbeat(raw, chords, bpm, offset);
-  return { raw, bpm, offset, key, chords, duration, downbeat };
+  const result: Analysis = { raw, bpm, offset, key, chords, duration, downbeat };
+
+  // Pistes séparées : chant → mélodie, basse → main gauche (si elles contiennent assez de notes)
+  const minNotes = Math.max(8, duration / 6);
+  if (stems.vocals) {
+    const v = cleanStem(stems.vocals).filter((n) => n.midi >= 45);
+    if (v.length >= minNotes) result.melodySrc = v;
+  }
+  if (stems.bass) {
+    const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
+    if (b.length >= minNotes) result.bassSrc = b;
+  }
+  return result;
+}
+
+/**
+ * Majeur ou mineur relatif (ex. Sol majeur / Mi mineur : mêmes notes) ? En cas de doute, on
+ * regarde quel accord de tonique domine le morceau et lequel le termine.
+ */
+function resolveRelative(key: Key, chords: Chord[]) {
+  if (key.confidence > 0.8 || !chords.length) return;
+  const rel = key.minor ? { tonic: (key.tonic + 3) % 12, minor: false } : { tonic: (key.tonic + 9) % 12, minor: true };
+  const weight = (t: number, minor: boolean) =>
+    chords.filter((c) => c.root === t && c.minor === minor).reduce((s, c) => s + (c.end - c.start), 0);
+  const last = chords[chords.length - 1];
+  const total = chords.reduce((s, c) => s + (c.end - c.start), 0);
+  const bonus = (t: number, minor: boolean) => (last.root === t && last.minor === minor ? total * 0.15 : 0);
+  const cur = weight(key.tonic, key.minor) + bonus(key.tonic, key.minor);
+  const alt = weight(rel.tonic, rel.minor) + bonus(rel.tonic, rel.minor);
+  if (alt > cur * 1.1) {
+    key.tonic = rel.tonic;
+    key.minor = rel.minor;
+  }
 }
 
 /**
