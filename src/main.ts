@@ -484,7 +484,16 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
 });
 {
   const sel = $<HTMLSelectElement>('opt-sound');
-  sel.innerHTML = SOUNDS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
+  // liste rangée par familles
+  const groups = [...new Set(SOUNDS.map((s) => s.group))];
+  sel.innerHTML = groups
+    .map(
+      (g) =>
+        `<optgroup label="${g}">` +
+        SOUNDS.filter((s) => s.group === g).map((s) => `<option value="${s.id}">${s.label}</option>`).join('') +
+        '</optgroup>',
+    )
+    .join('');
   sel.addEventListener('change', () => {
     const id = sel.value as SoundId;
     updateSettings({ sound: id });

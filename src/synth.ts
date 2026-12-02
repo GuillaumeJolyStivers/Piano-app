@@ -3,17 +3,39 @@
  * Sert à l'accompagnement (main non travaillée) et, si activé, au son des touches jouées.
  */
 
-export type SoundId = 'grand' | 'snes' | 'epiano' | 'lead' | 'pad' | 'retro' | 'organ';
+export type SoundId =
+  | 'grand' | 'snes' | 'epiano' | 'harpsichord'
+  | 'guitar' | 'harp'
+  | 'musicbox' | 'marimba'
+  | 'strings' | 'flute' | 'organ'
+  | 'lead' | 'pad' | 'retro';
 
-export const SOUNDS: { id: SoundId; label: string }[] = [
-  { id: 'grand', label: 'Piano à queue' },
-  { id: 'snes', label: 'Piano 16-bit (style SNES)' },
-  { id: 'epiano', label: 'Piano électrique' },
-  { id: 'lead', label: 'Synthé lead' },
-  { id: 'pad', label: 'Synthé nappe' },
-  { id: 'retro', label: 'Synthé rétro 8-bit' },
-  { id: 'organ', label: 'Orgue' },
+/** Sonorités proposées, rangées par familles dans la liste */
+export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
+  { id: 'grand', label: 'Piano à queue', group: 'Claviers' },
+  { id: 'snes', label: 'Piano 16-bit (style SNES)', group: 'Claviers' },
+  { id: 'epiano', label: 'Piano électrique', group: 'Claviers' },
+  { id: 'harpsichord', label: 'Clavecin', group: 'Claviers' },
+  { id: 'guitar', label: 'Guitare acoustique', group: 'Cordes pincées' },
+  { id: 'harp', label: 'Harpe', group: 'Cordes pincées' },
+  { id: 'musicbox', label: 'Boîte à musique', group: 'Percussions mélodiques' },
+  { id: 'marimba', label: 'Marimba', group: 'Percussions mélodiques' },
+  { id: 'strings', label: 'Cordes (orchestre)', group: 'Orchestre' },
+  { id: 'flute', label: 'Flûte', group: 'Orchestre' },
+  { id: 'organ', label: 'Orgue', group: 'Orchestre' },
+  { id: 'lead', label: 'Synthé lead', group: 'Synthés' },
+  { id: 'pad', label: 'Synthé nappe', group: 'Synthés' },
+  { id: 'retro', label: 'Synthé rétro 8-bit', group: 'Synthés' },
 ];
+
+/** Réglages des cordes pincées (Karplus-Strong) */
+const PLUCK = {
+  // clair : part du bruit non filtré gardée ; amort : maintien par période ; pos : position de pincement (timbre)
+  harpsichord: { bright: 0.95, sustain: 0.9965, pos: 0.13, seconds: 2.5, release: 0.05, gain: 1.45, reverb: 0.5 },
+  guitar: { bright: 0.55, sustain: 0.9985, pos: 0.2, seconds: 3.5, release: 0.12, gain: 1.05, reverb: 0.45 },
+  harp: { bright: 0.3, sustain: 0.9993, pos: 0.5, seconds: 5, release: 0.5, gain: 1.25, reverb: 0.9 },
+} as const;
+type PluckId = keyof typeof PLUCK;
 
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -151,6 +173,15 @@ export class Synth {
       case 'snes':
         voice = this.snesSamples.size ? this.snes(ctx, midi, v, now) : this.softPiano(ctx, midi, v, now);
         break;
+      case 'harpsichord':
+      case 'guitar':
+      case 'harp':
+        voice = this.pluck(ctx, this.sound, midi, v, now);
+        break;
+      case 'musicbox': voice = this.musicbox(ctx, midi, v, now); break;
+      case 'marimba': voice = this.marimba(ctx, midi, v, now); break;
+      case 'strings': voice = this.strings(ctx, midi, v, now); break;
+      case 'flute': voice = this.flute(ctx, midi, v, now); break;
     }
     this.voices.set(midi, voice);
     if (duration !== undefined) {
@@ -363,7 +394,7 @@ export class Synth {
     filter.frequency.exponentialRampToValueAtTime(Math.min(16000, f * (6 + v * 10)), now + 0.04);
     filter.frequency.exponentialRampToValueAtTime(Math.min(12000, f * 4), now + 0.5);
     const g = this.out(ctx, 0.35);
-    const amp = 0.06 + v * 0.1;
+    const amp = 0.08 + v * 0.13;
     g.gain.setValueAtTime(0, now);
     g.gain.linearRampToValueAtTime(amp, now + 0.01);
     g.gain.setTargetAtTime(amp * 0.75, now + 0.05, 0.2);
@@ -446,7 +477,7 @@ export class Synth {
   private organ(ctx: AudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.8);
-    const amp = 0.06 + v * 0.04;
+    const amp = 0.085 + v * 0.055;
     g.gain.setValueAtTime(0, now);
     g.gain.linearRampToValueAtTime(amp, now + 0.02);
     const oscs: OscillatorNode[] = [];
@@ -461,6 +492,199 @@ export class Synth {
       oscs.push(o);
     }
     return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.05) };
+  }
+
+  // ---------- Nouvelles sonorités ----------
+
+  private pluckCache = new Map<string, { buf: AudioBuffer; rate: number }>();
+
+  /**
+   * Corde pincée par l'algorithme de Karplus-Strong : un bruit court circule dans une boucle de la
+   * longueur d'une période, moyenné à chaque tour, ce qui l'adoucit et l'éteint comme une vraie
+   * corde. Le son est calculé une fois par note puis gardé.
+   */
+  private pluckBuffer(ctx: AudioContext, kind: PluckId, midi: number) {
+    const key = `${kind}:${midi}`;
+    const hit = this.pluckCache.get(key);
+    if (hit) return hit;
+    const p = PLUCK[kind];
+    const sr = ctx.sampleRate;
+    const f = mtof(midi);
+    const N = Math.max(2, Math.round(sr / f));
+    const len = Math.floor(sr * p.seconds);
+    const y = new Float32Array(len);
+    let seed = midi * 7919 + 1;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    // excitation : bruit plus ou moins filtré (corde plus ou moins brillante)
+    let lp = 0;
+    for (let i = 0; i < N; i++) {
+      const n = rnd();
+      lp += (1 - p.bright) * (n - lp);
+      y[i] = p.bright * n + (1 - p.bright) * lp * 2;
+    }
+    // position de pincement : creuse certaines harmoniques (timbre plus « nasal » près du bord)
+    const comb = Math.max(1, Math.round(N * p.pos));
+    const ex = y.slice(0, N);
+    for (let i = 0; i < N; i++) y[i] = ex[i] - 0.9 * (ex[i - comb] ?? 0);
+    // les aigus s'éteignent plus vite, comme sur un vrai instrument
+    const rho = Math.pow(p.sustain, 1 + Math.max(0, midi - 60) / 24);
+    for (let i = N; i < len; i++) y[i] = rho * 0.5 * (y[i - N] + (y[i - N - 1] ?? 0));
+    // normalisation
+    let peak = 0;
+    for (let i = 0; i < Math.min(len, N * 8); i++) peak = Math.max(peak, Math.abs(y[i]));
+    if (peak > 0) for (let i = 0; i < len; i++) y[i] /= peak;
+    const buf = ctx.createBuffer(1, len, sr);
+    buf.getChannelData(0).set(y);
+    // la moyenne ajoute une demi-période de retard : on corrige la justesse par la vitesse de lecture
+    const entry = { buf, rate: f / (sr / (N + 0.5)) };
+    this.pluckCache.set(key, entry);
+    return entry;
+  }
+
+  private pluck(ctx: AudioContext, kind: PluckId, midi: number, v: number, now: number): Voice {
+    const p = PLUCK[kind];
+    const { buf, rate } = this.pluckBuffer(ctx, kind, midi);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.out(ctx, p.reverb);
+    let node: AudioNode = src;
+    if (kind === 'guitar') {
+      // caisse de résonance de la guitare
+      const body = ctx.createBiquadFilter();
+      body.type = 'peaking';
+      body.frequency.value = 110;
+      body.Q.value = 1.2;
+      body.gain.value = 5;
+      src.connect(body);
+      node = body;
+    }
+    const amp = p.gain * (kind === 'harpsichord' ? 0.7 + v * 0.15 : 0.35 + v * 0.65); // le clavecin n'a presque pas de nuances
+    g.gain.setValueAtTime(amp, now);
+    node.connect(g);
+    src.start(now);
+    return { release: (t) => this.releaseEnv(g, [src], now, t, p.release) };
+  }
+
+  /** Boîte à musique : lames métalliques, partiels inharmoniques qui s'éteignent vite dans l'aigu. */
+  private musicbox(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.7);
+    g.gain.value = 0.22 + v * 0.28;
+    const nodes: OscillatorNode[] = [];
+    for (const [ratio, lvl, decay] of [[1, 1, 1.6], [3.9, 0.28, 0.5], [9.2, 0.08, 0.18]] as const) {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.frequency.value = f * ratio;
+      og.gain.setValueAtTime(lvl, now);
+      og.gain.exponentialRampToValueAtTime(0.0005, now + decay * (1 + Math.max(0, 72 - midi) / 36));
+      o.connect(og).connect(g);
+      o.start(now);
+      o.stop(now + 4);
+      nodes.push(o);
+    }
+    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.6) };
+  }
+
+  /** Marimba : lame de bois, partiel « quatre fois » caractéristique, petit claquement d'attaque. */
+  private marimba(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.5);
+    g.gain.value = 0.36 + v * 0.46;
+    const nodes: AudioScheduledSourceNode[] = [];
+    const decay = 1.1 * Math.pow(0.5, Math.max(0, midi - 60) / 24);
+    for (const [ratio, lvl, d] of [[1, 1, decay], [3.93, 0.3, decay * 0.35], [9.8, 0.05, 0.05]] as const) {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.frequency.value = f * ratio;
+      og.gain.setValueAtTime(0, now);
+      og.gain.linearRampToValueAtTime(lvl, now + 0.003);
+      og.gain.exponentialRampToValueAtTime(0.0005, now + d);
+      o.connect(og).connect(g);
+      o.start(now);
+      o.stop(now + d + 0.05);
+      nodes.push(o);
+    }
+    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.15) };
+  }
+
+  /** Cordes d'orchestre : plusieurs instruments légèrement désaccordés, archet doux et vibrato. */
+  private strings(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(8000, f * 4 + 900);
+    filter.Q.value = 0.7;
+    const g = this.out(ctx, 1);
+    const amp = 0.085 + v * 0.12;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.18);
+    filter.connect(g);
+    const vib = ctx.createOscillator();
+    const vibG = ctx.createGain();
+    vib.frequency.value = 5.5;
+    vibG.gain.setValueAtTime(0, now);
+    vibG.gain.linearRampToValueAtTime(f * 0.004, now + 0.5); // le vibrato arrive après l'attaque
+    vib.connect(vibG);
+    vib.start(now);
+    const nodes: OscillatorNode[] = [vib];
+    for (const cents of [-7, 0, 6]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = cents;
+      vibG.connect(o.frequency);
+      o.connect(filter);
+      o.start(now);
+      nodes.push(o);
+    }
+    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.25) };
+  }
+
+  /** Flûte : son presque pur, souffle léger, vibrato. */
+  private flute(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0.7);
+    const amp = 0.1 + v * 0.12;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.06);
+    const vib = ctx.createOscillator();
+    const vibG = ctx.createGain();
+    vib.frequency.value = 5;
+    vibG.gain.setValueAtTime(0, now);
+    vibG.gain.linearRampToValueAtTime(f * 0.003, now + 0.4);
+    vib.connect(vibG);
+    vib.start(now);
+    const nodes: AudioScheduledSourceNode[] = [vib];
+    for (const [mult, lvl] of [[1, 1], [2, 0.18], [3, 0.05]] as const) {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.frequency.value = f * mult;
+      og.gain.value = lvl;
+      vibG.connect(o.frequency);
+      o.connect(og).connect(g);
+      o.start(now);
+      nodes.push(o);
+    }
+    // souffle : bruit filtré autour de la note, plus présent à l'attaque
+    const noise = ctx.createBufferSource();
+    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const d = nb.getChannelData(0);
+    let seed = 99;
+    for (let i = 0; i < d.length; i++) d[i] = ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    noise.buffer = nb;
+    noise.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = f * 2;
+    bp.Q.value = 2;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.35, now);
+    ng.gain.exponentialRampToValueAtTime(0.06, now + 0.25);
+    noise.connect(bp).connect(ng).connect(g);
+    noise.start(now);
+    nodes.push(noise);
+    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.08) };
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {
