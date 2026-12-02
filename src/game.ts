@@ -73,6 +73,7 @@ export class Game {
   private autoPtr = 0;
   private backing: BackingNote[] = [];
   private backPtr = 0;
+  private lastBacking = new Map<number, number>();
   private wasWaiting = false;
   private lastHud = 0;
   private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
@@ -372,8 +373,13 @@ export class Game {
     }
     while (this.backPtr < this.backing.length && this.backing[this.backPtr].time <= nt) {
       const b = this.backing[this.backPtr++];
+      if (!(this.demo || this.settings.accompaniment)) continue;
+      // même note déjà lancée à l'instant par une autre piste (doublure) : inutile de la rejouer
+      const last = this.lastBacking.get(b.midi);
+      if (last !== undefined && b.time - last < 0.03) continue;
+      this.lastBacking.set(b.midi, b.time);
       // plus discret que les mains, pour que la mélodie reste au premier plan
-      if (this.demo || this.settings.accompaniment) this.out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur / this.settings.speed);
+      this.out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur / this.settings.speed, true);
     }
 
     this.t = nt;

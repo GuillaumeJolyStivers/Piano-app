@@ -405,7 +405,7 @@ function playPreview(song: Song, buttonId: string) {
     previewTimers.push(window.setTimeout(() => appOut.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
   }
   for (const b of (song.backing ?? []).filter((n) => n.time < 40)) {
-    previewTimers.push(window.setTimeout(() => appOut.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur), b.time * 1000 + 150));
+    previewTimers.push(window.setTimeout(() => appOut.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur, true), b.time * 1000 + 150));
   }
   const end = Math.max(...notes.map((n) => n.time + n.dur), 0);
   previewTimers.push(window.setTimeout(stopPreview, Math.min(40, end) * 1000 + 600));

@@ -42,9 +42,12 @@ type PluckId = keyof typeof PLUCK;
 
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 
+/** Nombre maximal de notes qui sonnent en même temps (comme un piano numérique) */
+const MAX_VOICES = 40;
+
 interface Voice {
   /** Relâche la note (pédale levée / touche relâchée) à l'instant t */
-  release: (t: number) => void;
+  release: (t: number, fast?: boolean) => void;
 }
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -58,6 +61,15 @@ export class Synth {
   private master: GainNode | null = null;
   private reverbSend: GainNode | null = null;
   private voices = new Map<number, Voice>();
+  /**
+   * Voix qui sonnent (y compris pendant leur extinction). Comme sur un piano numérique, leur nombre
+   * est plafonné : au-delà, la plus ancienne s'éteint en douceur. Sans cette limite, un morceau
+   * très dense (accompagnement d'orchestre) sature le moteur audio et le son se coupe.
+   */
+  private active: { voice: Voice; until: number }[] = [];
+  private sendBuses = new Map<number, GainNode>();
+  /** Voix « légère » en cours de création (accompagnement) : pas de traitement individuel coûteux */
+  private light = false;
   private sound: SoundId = 'grand';
   private samples = new Map<number, { buf: AudioBuffer; offset: number }>();
   /** Échantillons « 16-bit » dérivés du piano à queue (courts, 16 kHz, compressés, bouclés) */
@@ -158,10 +170,17 @@ export class Synth {
     return this.loadPromise;
   }
 
-  noteOn(midi: number, velocity = 90, duration?: number) {
+  noteOn(midi: number, velocity = 90, duration?: number, opts: { light?: boolean } = {}) {
     const ctx = this.ensure();
     this.noteOff(midi);
     const now = ctx.currentTime;
+    // polyphonie : on oublie les voix éteintes, puis on libère de la place si besoin
+    this.active = this.active.filter((a) => a.until > now);
+    while (this.active.length >= MAX_VOICES) {
+      const old = this.active.shift()!;
+      old.voice.release(now, true);
+    }
+    this.light = !!opts.light;
     const v = Math.max(0.05, Math.min(1, velocity / 127));
     let voice: Voice;
     switch (this.sound) {
@@ -188,7 +207,11 @@ export class Synth {
       case 'opn26k': voice = this.opn(ctx, midi, v, now, '26k'); break;
       case 'opna86': voice = this.opn(ctx, midi, v, now, '86'); break;
     }
+    this.light = false;
     this.voices.set(midi, voice);
+    // durée de vie maximale de la voix (relâchement compris), pour le décompte de la polyphonie
+    const entry = { voice, until: now + (duration !== undefined ? Math.max(0.08, duration) + 1 : 30) };
+    this.active.push(entry);
     if (duration !== undefined) {
       const end = now + Math.max(0.08, duration);
       voice.release(end);
@@ -203,6 +226,8 @@ export class Synth {
     const v = this.voices.get(midi);
     if (!v || !this.ctx) return;
     v.release(this.ctx.currentTime);
+    const a = this.active.find((x) => x.voice === v);
+    if (a) a.until = Math.min(a.until, this.ctx.currentTime + 1);
     this.voices.delete(midi);
   }
 
@@ -255,12 +280,21 @@ export class Synth {
   private out(ctx: AudioContext, reverb: number): GainNode {
     const g = ctx.createGain();
     g.connect(this.master!);
-    if (reverb > 0) {
-      const s = ctx.createGain();
-      s.gain.value = reverb;
-      g.connect(s).connect(this.reverbSend!);
-    }
+    if (reverb > 0) g.connect(this.sendBus(ctx, reverb));
     return g;
+  }
+
+  /** Envoi vers la réverbération partagé par toutes les voix de même dosage (une seule connexion par voix) */
+  private sendBus(ctx: AudioContext, amount: number): GainNode {
+    const k = Math.round(amount * 20) / 20;
+    let b = this.sendBuses.get(k);
+    if (!b) {
+      b = ctx.createGain();
+      b.gain.value = k;
+      b.connect(this.reverbSend!);
+      this.sendBuses.set(k, b);
+    }
+    return b;
   }
 
   private stopAll(nodes: (AudioScheduledSourceNode)[], t: number) {
@@ -283,22 +317,30 @@ export class Synth {
     const src = ctx.createBufferSource();
     src.buffer = s.buf;
     src.playbackRate.value = Math.pow(2, (midi - best) / 12);
-    // nuance : jouer doucement donne un son plus feutré
-    const tone = ctx.createBiquadFilter();
-    tone.type = 'lowpass';
-    tone.frequency.value = 1800 + Math.pow(v, 1.5) * 16000;
     const g = this.out(ctx, 0.9);
     const amp = Math.pow(v, 1.4) * 1.1;
     g.gain.setValueAtTime(amp, now);
-    src.connect(tone).connect(g);
+    if (this.light) {
+      // accompagnement : pas de filtre individuel (moins de calcul)
+      src.connect(g);
+    } else {
+      // nuance : jouer doucement donne un son plus feutré
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = 1800 + Math.pow(v, 1.5) * 16000;
+      src.connect(tone).connect(g);
+    }
     src.start(now, s.offset);
-    src.stop(now + s.buf.duration);
+    // un piano s'éteint de lui-même : inutile de lire plus de 6 s d'échantillon
+    src.stop(now + Math.min(s.buf.duration, 6));
     return {
-      release: (t) => {
+      release: (t, fast) => {
         // étouffoir : extinction rapide mais naturelle
-        g.gain.setValueAtTime(amp, Math.max(now, t));
-        g.gain.setTargetAtTime(0, Math.max(now, t), 0.09);
-        this.stopAll([src], Math.max(now, t) + 1);
+        const at = Math.max(now, t);
+        g.gain.cancelScheduledValues(at);
+        g.gain.setValueAtTime(amp, at);
+        g.gain.setTargetAtTime(0, at, fast ? 0.015 : 0.09);
+        this.stopAll([src], at + (fast ? 0.1 : 1));
       },
     };
   }
@@ -326,7 +368,7 @@ export class Synth {
     g.gain.setTargetAtTime(0, now + 0.6, 1.6); // le maintien s'éteint doucement
     src.connect(g);
     src.start(now);
-    return { release: (t) => this.releaseEnv(g, [src], now, t, 0.05) };
+    return { release: (t, fast) => this.releaseEnv(g, [src], now, t, fast ? 0.015 : 0.05) };
   }
 
   /** Piano synthétique, utilisé pendant le chargement des échantillons. */
@@ -354,7 +396,7 @@ export class Synth {
       o.stop(now + 3.6);
       return o;
     });
-    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.08) };
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.08) };
   }
 
   /** Piano électrique type « Rhodes » : synthèse FM, son rond et cloché. */
@@ -386,7 +428,7 @@ export class Synth {
       mod.stop(now + 5.2);
       nodes.push(car, mod);
     }
-    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.12) };
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.12) };
   }
 
   /** Synthé lead : deux dents de scie désaccordées et un filtre qui s'ouvre. */
@@ -421,7 +463,7 @@ export class Synth {
     sub.connect(subG).connect(filter);
     sub.start(now);
     oscs.push(sub);
-    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.08) };
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.08) };
   }
 
   /** Nappe : attaque lente, son large et doux qui tient tant que la touche est enfoncée. */
@@ -452,7 +494,7 @@ export class Synth {
       o.start(now);
       oscs.push(o);
     }
-    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.45) };
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.45) };
   }
 
   /** Rétro 8-bit : onde carrée façon console de jeux. */
@@ -475,7 +517,7 @@ export class Synth {
     lfoG.gain.linearRampToValueAtTime(f * 0.01, now + 0.4);
     lfo.connect(lfoG).connect(o.frequency);
     lfo.start(now);
-    return { release: (t) => this.releaseEnv(g, [o, lfo], now, t, 0.03) };
+    return { release: (t, fast) => this.releaseEnv(g, [o, lfo], now, t, fast ? 0.015 : 0.03) };
   }
 
   /** Orgue : tirasses 16', 8', 4' et 2 2/3', son tenu. */
@@ -496,7 +538,7 @@ export class Synth {
       o.start(now);
       oscs.push(o);
     }
-    return { release: (t) => this.releaseEnv(g, oscs, now, t, 0.05) };
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.05) };
   }
 
   // ---------- Nouvelles sonorités ----------
@@ -568,7 +610,7 @@ export class Synth {
     g.gain.setValueAtTime(amp, now);
     node.connect(g);
     src.start(now);
-    return { release: (t) => this.releaseEnv(g, [src], now, t, p.release) };
+    return { release: (t, fast) => this.releaseEnv(g, [src], now, t, fast ? 0.015 : p.release) };
   }
 
   /** Boîte à musique : lames métalliques, partiels inharmoniques qui s'éteignent vite dans l'aigu. */
@@ -588,7 +630,7 @@ export class Synth {
       o.stop(now + 4);
       nodes.push(o);
     }
-    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.6) };
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.6) };
   }
 
   /** Marimba : lame de bois, partiel « quatre fois » caractéristique, petit claquement d'attaque. */
@@ -610,7 +652,7 @@ export class Synth {
       o.stop(now + d + 0.05);
       nodes.push(o);
     }
-    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.15) };
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.15) };
   }
 
   /** Cordes d'orchestre : plusieurs instruments légèrement désaccordés, archet doux et vibrato. */
@@ -643,7 +685,7 @@ export class Synth {
       o.start(now);
       nodes.push(o);
     }
-    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.25) };
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.25) };
   }
 
   /** Flûte : son presque pur, souffle léger, vibrato. */
@@ -689,7 +731,7 @@ export class Synth {
     noise.connect(bp).connect(ng).connect(g);
     noise.start(now);
     nodes.push(noise);
-    return { release: (t) => this.releaseEnv(g, nodes, now, t, 0.08) };
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.08) };
   }
 
   // ---------- Puces FM Yamaha (PC-9801) ----------
@@ -780,7 +822,7 @@ export class Synth {
       mod.start(now);
       nodes.push(car, mod);
     }
-    return { release: (t) => this.releaseEnv(out, nodes, now, t, 0.09) };
+    return { release: (t, fast) => this.releaseEnv(out, nodes, now, t, fast ? 0.015 : 0.09) };
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {

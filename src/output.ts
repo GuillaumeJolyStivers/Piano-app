@@ -23,9 +23,10 @@ export class AppOutput {
     this.synth.unlock();
   }
 
-  noteOn(midi: number, velocity = 80, duration?: number) {
+  /** `light` : note d'accompagnement (moins de calcul, voir Synth) */
+  noteOn(midi: number, velocity = 80, duration?: number, light = false) {
     if (this.toPiano) this.input.sendNote(midi, velocity, duration);
-    else this.synth.noteOn(midi, velocity, duration);
+    else this.synth.noteOn(midi, velocity, duration, { light });
   }
 
   noteOff(midi: number) {
