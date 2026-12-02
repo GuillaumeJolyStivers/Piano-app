@@ -857,6 +857,8 @@ function syncControls() {
   $<HTMLInputElement>('opt-fingers').checked = settings.fingers;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
+  $<HTMLInputElement>('opt-anyoctave').checked = settings.anyOctave;
+  $<HTMLInputElement>('opt-locate').disabled = settings.anyOctave;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
   $('speed-val').textContent = `${Math.round(settings.speed * 100)}%`;
 }
@@ -909,6 +911,7 @@ $<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
   updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
 );
 $<HTMLInputElement>('opt-locate').addEventListener('change', (e) => updateSettings({ locate: (e.target as HTMLInputElement).checked }, true));
+$<HTMLInputElement>('opt-anyoctave').addEventListener('change', (e) => updateSettings({ anyOctave: (e.target as HTMLInputElement).checked }, true));
 $('locate-skip').addEventListener('click', () => game?.skipLocate());
 $<HTMLInputElement>('opt-speed').addEventListener('input', (e) => updateSettings({ speed: Number((e.target as HTMLInputElement).value) }));
 

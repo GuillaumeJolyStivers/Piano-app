@@ -76,6 +76,8 @@ export class Game {
   private lastBacking = new Map<string, number>();
   /** Pistes d'accompagnement coupées (indices dans song.tracks) */
   mutedTracks = new Set<number>();
+  /** Petit clavier : touche réellement enfoncée → touche montrée à l'écran */
+  private shownAs = new Map<number, number>();
   private wasWaiting = false;
   private lastHud = 0;
   private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
@@ -178,10 +180,18 @@ export class Game {
   // ---------- Clavier affiché ----------
 
   /** Repérage : on fait trouver la note la plus grave puis la plus aiguë du morceau. */
+  /** Même note, dans l'octave la plus proche de la prochaine note à jouer */
+  private nearestOctave(midi: number): number {
+    const next = this.notes.find((n) => n.state === 'pending');
+    if (!next) return midi;
+    return midi + 12 * Math.round((next.midi - midi) / 12);
+  }
+
   private setupLocate() {
     const mine = this.notes.filter((n) => n.state === 'pending');
     const pool = mine.length ? mine : this.notes;
-    if (!this.settings.locate || !pool.length) return;
+    // petit clavier : les notes extrêmes du morceau ne sont souvent pas sur le clavier
+    if (!this.settings.locate || this.settings.anyOctave || !pool.length) return;
     const lo = Math.min(...pool.map((n) => n.midi));
     const hi = Math.max(...pool.map((n) => n.midi));
     this.locateTargets = lo === hi ? [lo] : [lo, hi];
@@ -271,7 +281,8 @@ export class Game {
       else this.synth.noteOff(midi);
     }
     if (!on) {
-      this.pressed.delete(midi);
+      this.pressed.delete(this.shownAs.get(midi) ?? midi);
+      this.shownAs.delete(midi);
       return;
     }
     if (this.phase === 'locate') {
@@ -289,9 +300,10 @@ export class Game {
     }
 
     const speed = this.settings.speed;
+    const anyOct = this.settings.anyOctave;
     let best: GNote | null = null;
     for (const n of this.notes) {
-      if (n.state !== 'pending' || n.midi !== midi) continue;
+      if (n.state !== 'pending' || (anyOct ? n.midi % 12 !== midi % 12 : n.midi !== midi)) continue;
       const ahead = n.time - this.t; // >0 : la note n'est pas encore arrivée
       if (ahead > EARLY * speed) break; // notes triées : inutile d'aller plus loin
       if (!this.settings.wait && -ahead > GOOD * speed) continue;
@@ -299,6 +311,13 @@ export class Game {
       break;
     }
 
+    if (anyOct) {
+      // petit clavier : la touche est montrée dans l'octave du morceau (celle de la note visée, ou
+      // la plus proche de la prochaine note à jouer)
+      const shown = best ? best.midi : this.nearestOctave(midi);
+      this.shownAs.set(midi, shown);
+      midi = shown;
+    }
     if (!best) {
       this.wrong++;
       this.combo = 0;

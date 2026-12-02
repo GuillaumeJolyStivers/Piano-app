@@ -62,6 +62,7 @@ export interface Settings {
   sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
   pianoOut: boolean; // l'accompagnement et le mode écoute sont joués par le piano (MIDI)
   fingers: boolean; // afficher les doigtés conseillés
+  anyOctave: boolean; // petit clavier (25, 37, 49 touches…) : la bonne note compte dans toutes les octaves
   midiSounds: boolean; // chaque piste d'accompagnement d'un MIDI joue avec son instrument (sinon : le son choisi)
 }
 
@@ -78,4 +79,5 @@ export const DEFAULT_SETTINGS: Settings = {
   pianoOut: false,
   fingers: true,
   midiSounds: true,
+  anyOctave: false,
 };
