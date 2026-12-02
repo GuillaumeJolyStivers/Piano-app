@@ -1,4 +1,4 @@
-import type { SoundId } from './synth';
+import type { SoundId, TrackSound } from './synth';
 
 export type Hand = 'L' | 'R';
 
@@ -20,6 +20,14 @@ export interface BackingNote {
   time: number;
   dur: number;
   vel?: number;
+  /** Piste d'origine (indice dans Song.tracks) */
+  tr?: number;
+}
+
+/** Piste d'accompagnement d'un MIDI : son nom et l'instrument qui la joue */
+export interface BackingTrack {
+  name: string;
+  sound: TrackSound;
 }
 
 export interface Song {
@@ -32,6 +40,8 @@ export interface Song {
   notes: Note[];
   /** Accompagnement (instruments qui ne sont pas sur le clavier, pour un MIDI à plusieurs pistes) */
   backing?: BackingNote[];
+  /** Pistes de l'accompagnement (MIDI) : on peut les couper une par une pendant le jeu */
+  tracks?: BackingTrack[];
   /** Noms des accords à afficher au-dessus des notes (accompagnement) */
   chords?: { time: number; name: string }[];
   source: 'builtin' | 'midi' | 'audio' | 'edit';
@@ -52,6 +62,7 @@ export interface Settings {
   sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
   pianoOut: boolean; // l'accompagnement et le mode écoute sont joués par le piano (MIDI)
   fingers: boolean; // afficher les doigtés conseillés
+  midiSounds: boolean; // chaque piste d'accompagnement d'un MIDI joue avec son instrument (sinon : le son choisi)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -66,4 +77,5 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: 'grand',
   pianoOut: false,
   fingers: true,
+  midiSounds: true,
 };

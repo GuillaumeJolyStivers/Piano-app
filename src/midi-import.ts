@@ -13,7 +13,8 @@ import { Midi } from '@tonejs/midi';
 import { analyze, arrangeSong } from './analysis';
 import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { estimateLevel, limitPolyphony, splitHands, type Difficulty, type RawNote } from './arrange';
-import type { BackingNote, Note, Song } from './types';
+import { soundForProgram } from './synth';
+import type { BackingNote, BackingTrack, Note, Song } from './types';
 
 export type TrackRole = 'R' | 'L' | 'both' | 'acc' | 'off';
 export type MidiDifficulty = 'original' | Difficulty;
@@ -22,6 +23,8 @@ export interface MidiTrackInfo {
   id: number;
   label: string;
   percussion: boolean;
+  /** Instrument General MIDI (0 à 127) */
+  program: number;
   notes: RawNote[];
   lo: number;
   hi: number;
@@ -106,7 +109,7 @@ export async function parseMidiFile(file: File): Promise<ParsedMidi> {
       ? 'Batterie'
       : `${family} · ${t.instrument.name}${name ? ` « ${name} »` : ''}`;
     return {
-      id: i, label, percussion: t.instrument.percussion, notes,
+      id: i, label, percussion: t.instrument.percussion, program: t.instrument.number, notes,
       lo: ps[0], hi: ps[ps.length - 1], median: ps[Math.floor(ps.length / 2)],
       mono: single / notes.length, coverage: duration > 0 ? cov / duration : 0,
       melodyScore: 0, bassScore: 0,
@@ -178,7 +181,8 @@ export function guessRoles(p: ParsedMidi): Map<number, TrackRole> {
   const total = p.tracks.reduce((s, t) => s + (t.percussion ? 0 : t.notes.length), 0);
   const junk = (t: MidiTrackInfo) => t.percussion || t.median < 21 || t.median > 108 || t.notes.length < Math.min(8, total * 0.01);
   const pitched = p.tracks.filter((t) => !junk(t));
-  for (const t of p.tracks) roles.set(t.id, junk(t) ? 'off' : 'acc');
+  // la batterie est jouée par l'app avec l'accompagnement
+  for (const t of p.tracks) roles.set(t.id, t.percussion ? 'acc' : junk(t) ? 'off' : 'acc');
   if (p.pianoScore) {
     // partition de piano : une piste par main, ou une seule piste pour les deux mains
     if (pitched.length === 1) roles.set(pitched[0].id, 'both');
@@ -253,7 +257,9 @@ export function buildMidiSong(
 
   let notes: Note[];
   let shift = 0;
-  let backingSrc: RawNote[] = acc;
+  // accompagnement : chaque piste garde son instrument (et la batterie)
+  const trackOf = (r: TrackRole) => p.tracks.filter((t) => roles.get(t.id) === r);
+  let backingTracks = trackOf('acc');
   if (difficulty === 'original') {
     // toutes les notes des pistes choisies, telles quelles (au plus 4 notes ensemble par main)
     const hand = (ns: RawNote[], h: 'R' | 'L'): Note[] => ns.map((n) => { const w = warp(n); return { midi: n.midi, time: w.t, dur: w.d, hand: h }; });
@@ -266,14 +272,25 @@ export function buildMidiSong(
     notes = arr.notes;
     shift = arr.transpose;
     // en facile, la main gauche ne joue pas : la basse passe dans l'accompagnement
-    if (difficulty === 'easy') backingSrc = [...acc, ...left];
+    if (difficulty === 'easy') backingTracks = [...backingTracks, ...trackOf('L')];
   }
   if (!notes.length) throw new Error("Aucune note jouable avec ces choix de pistes.");
 
-  let backing: BackingNote[] = backingSrc.map((n) => {
-    const w = warp(n);
-    return { midi: n.midi + shift, time: w.t, dur: w.d, vel: Math.round((n.amp ?? 0.7) * 100) };
+  const tracks: BackingTrack[] = backingTracks.map((t) => ({
+    name: t.percussion ? 'Batterie' : t.label.replace(/^[^·]*· /, ''),
+    sound: t.percussion ? 'drums' : soundForProgram(t.program),
+  }));
+  // deux pistes du même nom : on les numérote pour les distinguer dans le menu
+  const names = tracks.map((t) => t.name);
+  tracks.forEach((t, i) => {
+    if (names.filter((n) => n === names[i]).length > 1) t.name = `${names[i]} (${names.slice(0, i).filter((n) => n === names[i]).length + 1})`;
   });
+  let backing: BackingNote[] = backingTracks.flatMap((t, tr) =>
+    t.notes.map((n) => {
+      const w = warp(n);
+      return { midi: n.midi + (t.percussion ? 0 : shift), time: w.t, dur: w.d, vel: Math.round((n.amp ?? 0.7) * 100), tr };
+    }),
+  );
   // on démarre au premier temps de la mesure de la première note
   const bar = (60 / a.bpm) * p.beatsPerBar;
   const first = Math.min(notes[0].time, ...notes.map((n) => n.time));
@@ -296,6 +313,7 @@ export function buildMidiSong(
       beatsPerBar: p.beatsPerBar,
       notes,
       backing,
+      ...(tracks.length ? { tracks } : {}),
       source: 'midi',
       createdAt: Date.now(),
     },

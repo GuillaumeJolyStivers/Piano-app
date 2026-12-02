@@ -9,6 +9,7 @@ export type SoundId =
   | 'musicbox' | 'marimba'
   | 'strings' | 'flute' | 'organ'
   | 'lead' | 'pad' | 'retro'
+  | 'bass' | 'brass'
   | 'opn26k' | 'opna86';
 
 /** Sonorités proposées, rangées par familles dans la liste */
@@ -24,6 +25,8 @@ export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'strings', label: 'Cordes (orchestre)', group: 'Orchestre' },
   { id: 'flute', label: 'Flûte', group: 'Orchestre' },
   { id: 'organ', label: 'Orgue', group: 'Orchestre' },
+  { id: 'brass', label: 'Cuivres', group: 'Orchestre' },
+  { id: 'bass', label: 'Basse', group: 'Orchestre' },
   { id: 'lead', label: 'Synthé lead', group: 'Synthés' },
   { id: 'pad', label: 'Synthé nappe', group: 'Synthés' },
   { id: 'opn26k', label: 'FM PC-98 · carte 26K (YM2203)', group: 'Puces sonores rétro' },
@@ -50,7 +53,43 @@ interface Voice {
   release: (t: number, fast?: boolean) => void;
 }
 
+/** Sonorité d'une piste d'accompagnement : un instrument, ou la batterie (canal 10 du MIDI) */
+export type TrackSound = SoundId | 'drums';
+
+/**
+ * Sonorité la plus proche d'un instrument General MIDI (programme 0 à 127), parmi celles de l'app.
+ */
+export function soundForProgram(program: number): SoundId {
+  const p = Math.max(0, Math.min(127, program | 0));
+  if (p <= 3) return 'grand';
+  if (p <= 5) return 'epiano';
+  if (p <= 7) return 'harpsichord';
+  if (p <= 10 || p === 14) return 'musicbox'; // célesta, glockenspiel, boîte à musique, cloches
+  if (p <= 13) return 'marimba'; // vibraphone, marimba, xylophone
+  if (p === 15) return 'harp'; // tympanon
+  if (p <= 23) return 'organ'; // orgues, accordéon, harmonica
+  if (p === 29 || p === 30) return 'lead'; // guitare saturée
+  if (p <= 31) return 'guitar';
+  if (p <= 39) return 'bass';
+  if (p === 45 || p === 46) return 'harp'; // pizzicato, harpe
+  if (p === 47) return 'marimba'; // timbales
+  if (p >= 52 && p <= 54) return 'pad'; // chœurs
+  if (p <= 55) return 'strings';
+  if (p <= 67) return 'brass'; // cuivres et saxophones
+  if (p <= 79) return 'flute'; // hautbois, clarinette, flûtes
+  if (p === 80) return 'retro'; // lead carré
+  if (p <= 87) return 'lead';
+  if (p <= 103) return 'pad'; // nappes, effets
+  if (p <= 107) return 'guitar'; // sitar, banjo, shamisen, koto
+  if (p === 108 || p === 112) return 'musicbox'; // kalimba, clochettes
+  if (p <= 111) return p === 110 ? 'strings' : 'flute'; // cornemuse, violon, shehnai
+  if (p <= 119) return 'marimba'; // percussions accordées
+  return 'pad';
+}
+
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+
+const SOUND_INDEX = new Map<TrackSound, number>(SOUNDS.map((s, i) => [s.id, i + 1]));
 
 // Échantillons : une note sur trois, de Do1 à Do8 (voir scripts/copy-assets.mjs)
 const SAMPLE_NAMES = ['C', 'Ds', 'Fs', 'A'];
@@ -170,9 +209,13 @@ export class Synth {
     return this.loadPromise;
   }
 
-  noteOn(midi: number, velocity = 90, duration?: number, opts: { light?: boolean } = {}) {
+  noteOn(midi: number, velocity = 90, duration?: number, opts: { light?: boolean; sound?: TrackSound } = {}) {
     const ctx = this.ensure();
-    this.noteOff(midi);
+    const sound = opts.sound ?? this.sound;
+    // une autre sonorité que celle de l'app (instrument d'une piste MIDI) : voix à part, pour ne pas
+    // couper la même note jouée par un autre instrument
+    const key = opts.sound && opts.sound !== this.sound ? midi + 128 * (SOUND_INDEX.get(opts.sound) ?? 0) : midi;
+    if (sound !== 'drums') this.noteOff(key);
     const now = ctx.currentTime;
     // polyphonie : on oublie les voix éteintes, puis on libère de la place si besoin
     this.active = this.active.filter((a) => a.until > now);
@@ -182,8 +225,17 @@ export class Synth {
     }
     this.light = !!opts.light;
     const v = Math.max(0.05, Math.min(1, velocity / 127));
+    if (sound === 'drums') {
+      const voice = this.drum(ctx, midi, v, now);
+      this.light = false;
+      // les frappes courtes libèrent vite leur place (les cymbales résonnent plus longtemps)
+      this.active.push({ voice, until: now + ([46, 49, 51, 52, 53, 55, 57, 59].includes(midi) ? 1.5 : 0.4) });
+      return;
+    }
+    if (sound === 'grand' && !this.samples.size) void this.loadSamples();
+    if (sound === 'snes' && !this.snesSamples.size) void this.loadSnes();
     let voice: Voice;
-    switch (this.sound) {
+    switch (sound) {
       case 'grand':
         voice = this.samples.size ? this.grand(ctx, midi, v, now) : this.softPiano(ctx, midi, v, now);
         break;
@@ -198,7 +250,7 @@ export class Synth {
       case 'harpsichord':
       case 'guitar':
       case 'harp':
-        voice = this.pluck(ctx, this.sound, midi, v, now);
+        voice = this.pluck(ctx, sound, midi, v, now);
         break;
       case 'musicbox': voice = this.musicbox(ctx, midi, v, now); break;
       case 'marimba': voice = this.marimba(ctx, midi, v, now); break;
@@ -206,9 +258,11 @@ export class Synth {
       case 'flute': voice = this.flute(ctx, midi, v, now); break;
       case 'opn26k': voice = this.opn(ctx, midi, v, now, '26k'); break;
       case 'opna86': voice = this.opn(ctx, midi, v, now, '86'); break;
+      case 'bass': voice = this.bass(ctx, midi, v, now); break;
+      case 'brass': voice = this.brass(ctx, midi, v, now); break;
     }
     this.light = false;
-    this.voices.set(midi, voice);
+    this.voices.set(key, voice);
     // durée de vie maximale de la voix (relâchement compris), pour le décompte de la polyphonie
     const entry = { voice, until: now + (duration !== undefined ? Math.max(0.08, duration) + 1 : 30) };
     this.active.push(entry);
@@ -217,7 +271,7 @@ export class Synth {
       voice.release(end);
       // on oublie la voix une fois finie (sans couper une note rejouée entre-temps)
       setTimeout(() => {
-        if (this.voices.get(midi) === voice) this.voices.delete(midi);
+        if (this.voices.get(key) === voice) this.voices.delete(key);
       }, (end - now) * 1000 + 50);
     }
   }
@@ -823,6 +877,173 @@ export class Synth {
       nodes.push(car, mod);
     }
     return { release: (t, fast) => this.releaseEnv(out, nodes, now, t, fast ? 0.015 : 0.09) };
+  }
+
+  /** Basse : son rond et grave (onde triangle + sous-octave), qui s'assourdit en tenant. */
+  private bass(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 2;
+    filter.frequency.setValueAtTime(Math.min(8000, f * (6 + v * 6)), now);
+    filter.frequency.setTargetAtTime(Math.min(4000, f * 2.5), now + 0.01, 0.15);
+    const g = this.out(ctx, 0.15);
+    const amp = 0.16 + v * 0.2;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.006);
+    g.gain.setTargetAtTime(amp * 0.55, now + 0.03, 0.4);
+    filter.connect(g);
+    const a = ctx.createOscillator();
+    a.type = 'triangle';
+    a.frequency.value = f;
+    const b = ctx.createOscillator();
+    const bg = ctx.createGain();
+    b.type = 'square';
+    b.frequency.value = f;
+    bg.gain.value = 0.18;
+    a.connect(filter);
+    b.connect(bg).connect(filter);
+    a.start(now);
+    b.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [a, b], now, t, fast ? 0.015 : 0.06) };
+  }
+
+  /** Cuivres : le son s'ouvre (filtre qui monte) à l'attaque, comme un souffle dans une trompette. */
+  private brass(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 1.5;
+    filter.frequency.setValueAtTime(f * 1.2, now);
+    filter.frequency.linearRampToValueAtTime(Math.min(12000, f * (3 + v * 5)), now + 0.06);
+    filter.frequency.setTargetAtTime(Math.min(9000, f * 3), now + 0.08, 0.3);
+    const g = this.out(ctx, 0.35);
+    const amp = 0.07 + v * 0.1;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.04);
+    g.gain.setTargetAtTime(amp * 0.8, now + 0.06, 0.3);
+    filter.connect(g);
+    const oscs = [-5, 5].map((cents) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = cents;
+      o.connect(filter);
+      o.start(now);
+      return o;
+    });
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.07) };
+  }
+
+  /** Bruit blanc partagé par les sons de batterie */
+  private noiseBuf: AudioBuffer | null = null;
+  /** Charleston ouvert en cours : le charleston fermé l'étouffe, comme une vraie pédale */
+  private openHat: Voice | null = null;
+
+  private noise(ctx: AudioContext, now: number, dur: number): AudioBufferSourceNode {
+    if (!this.noiseBuf) {
+      const len = ctx.sampleRate * 2;
+      this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = this.noiseBuf.getChannelData(0);
+      let seed = 987654;
+      for (let i = 0; i < len; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        d[i] = seed / 2147483648 - 1;
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.start(now, Math.random() * 1.5);
+    src.stop(now + dur);
+    return src;
+  }
+
+  /**
+   * Batterie General MIDI (canal 10) : chaque numéro de note est un élément de la batterie
+   * (36 grosse caisse, 38 caisse claire, 42 charleston…). Sons synthétisés, sans échantillon.
+   */
+  private drum(ctx: AudioContext, note: number, v: number, now: number): Voice {
+    const g = this.out(ctx, 0.12);
+    const nodes: AudioScheduledSourceNode[] = [];
+    const env = (peak: number, decay: number) => {
+      g.gain.setValueAtTime(peak * (0.4 + v * 0.6), now);
+      g.gain.setTargetAtTime(0, now + 0.002, decay / 4);
+      return now + decay * 1.5;
+    };
+    // son accordé qui descend (grosse caisse, toms)
+    const thump = (from: number, to: number, decay: number, peak: number) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(from, now);
+      o.frequency.exponentialRampToValueAtTime(to, now + decay * 0.5);
+      o.connect(g);
+      o.start(now);
+      o.stop(env(peak, decay));
+      nodes.push(o);
+    };
+    // bruit filtré (caisse claire, charleston, cymbales)
+    const hiss = (type: BiquadFilterType, freq: number, decay: number, peak: number, q = 0.7) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const end = env(peak, decay);
+      const n = this.noise(ctx, now, end - now);
+      n.connect(f).connect(g);
+      nodes.push(n);
+    };
+    const tone = (type: OscillatorType, freq: number, decay: number, peak: number) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = freq;
+      const og = ctx.createGain();
+      og.gain.value = peak;
+      o.connect(og).connect(g);
+      o.start(now);
+      o.stop(now + decay * 1.5);
+      nodes.push(o);
+    };
+    const TOMS: Record<number, number> = { 41: 70, 43: 85, 45: 105, 47: 125, 48: 150, 50: 180 };
+    if (note === 35 || note === 36) thump(160, 45, 0.4, 1.1);
+    else if (note === 38 || note === 40) {
+      hiss('highpass', 1800, 0.2, 0.55);
+      tone('triangle', 185, 0.1, 0.5);
+    } else if (note === 37) hiss('bandpass', 2500, 0.05, 0.9, 2);
+    else if (note === 39) hiss('bandpass', 1200, 0.15, 0.8, 1.5);
+    else if (note === 42 || note === 44) {
+      this.openHat?.release(now, true);
+      this.openHat = null;
+      hiss('highpass', 7500, 0.05, 0.6);
+    } else if (note === 46) hiss('highpass', 7000, 0.4, 0.3);
+    else if (TOMS[note]) thump(TOMS[note] * 1.6, TOMS[note], 0.35, 0.9);
+    else if (note === 49 || note === 52 || note === 55 || note === 57) hiss('highpass', 5000, 1.4, 0.22);
+    else if (note === 51 || note === 59) hiss('bandpass', 7000, 0.7, 0.25, 1.2);
+    else if (note === 53) {
+      tone('sine', 820, 0.6, 0.3);
+      tone('sine', 1230, 0.5, 0.15);
+      env(1, 0.6);
+    } else if (note === 56) {
+      tone('square', 540, 0.25, 0.12);
+      tone('square', 800, 0.25, 0.12);
+      env(1, 0.25);
+    } else if (note === 54 || note === 69 || note === 70 || note === 82) hiss('highpass', 6000, 0.09, 0.35);
+    else if (note >= 60 && note <= 68) thump(note < 64 ? 330 : 260, note < 64 ? 220 : 170, 0.2, 0.6); // congas, bongos, timbales
+    else if (note === 75 || note === 76 || note === 77) {
+      // claves, wood-block
+      tone('sine', note === 75 ? 2500 : 1000, 0.06, 0.4);
+      env(1, 0.06);
+    }
+    else hiss('bandpass', 3000, 0.1, 0.4, 1);
+    const voice: Voice = {
+      release: (t, fast) => {
+        if (!fast) return; // une frappe de batterie sonne jusqu'au bout
+        g.gain.cancelScheduledValues(t);
+        g.gain.setTargetAtTime(0, t, 0.01);
+        this.stopAll(nodes, t + 0.08);
+      },
+    };
+    if (note === 46) this.openHat = voice;
+    return voice;
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {

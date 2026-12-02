@@ -121,6 +121,19 @@ h2 { font-size: 18px; margin: 26px 0 12px; }
 }
 .seg button.on { background: var(--accent); color: white; font-weight: 600; }
 .seg button:disabled { opacity: .35; cursor: default; }
+.tracks-menu { position: relative; }
+.tracks-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(340px, calc(100vw - 32px));
+  max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px 12px; box-shadow: 0 12px 30px rgba(0,0,0,.45);
+}
+.tp-head { font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.tp-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; color: var(--text); }
+.tp-row input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.tp-row .tp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-row .tp-inst { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tp-actions { display: flex; gap: 8px; margin: 8px 0; }
+.tp-sounds { padding-top: 8px; border-top: 1px solid var(--line); }
 .toggle, .speed { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); }
 .toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 .speed input { accent-color: var(--accent); width: 110px; }

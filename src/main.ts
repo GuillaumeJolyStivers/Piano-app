@@ -4,7 +4,7 @@ import { InputManager } from './input';
 import { buildMidiSong, guessRoles, parseMidiFile, type MidiDifficulty, type ParsedMidi, type TrackRole } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
 import { LESSONS, LEVELS, type Lesson } from './lessons';
-import { loadBest, loadSettings, loadUserSongs, saveBest, saveSettings, saveUserSongs } from './storage';
+import { loadBest, loadMuted, loadSettings, loadUserSongs, saveBest, saveMuted, saveSettings, saveUserSongs } from './storage';
 import { SOUNDS, Synth, type SoundId } from './synth';
 import { AppOutput } from './output';
 import { ACCOMP_STYLES, type AccompStyle } from './accomp';
@@ -236,7 +236,7 @@ function renderMidiTracks() {
       const meta = document.createElement('div');
       meta.className = 'mt-meta';
       meta.textContent = t.percussion
-        ? `${t.notes.length} coups (la batterie ne se joue pas au piano)`
+        ? `${t.notes.length} coups (jouée par l'app avec l'accompagnement)`
         : `${t.notes.length} notes · ${noteLabel(t.lo)} à ${noteLabel(t.hi)}` + (t.doubleOf !== undefined ? ' · double une autre piste' : '');
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', `Rôle de ${t.label}`);
@@ -405,7 +405,9 @@ function playPreview(song: Song, buttonId: string) {
     previewTimers.push(window.setTimeout(() => appOut.noteOn(n.midi, n.hand === 'R' ? 90 : 70, n.dur), n.time * 1000 + 150));
   }
   for (const b of (song.backing ?? []).filter((n) => n.time < 40)) {
-    previewTimers.push(window.setTimeout(() => appOut.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur, true), b.time * 1000 + 150));
+    const t = b.tr !== undefined ? song.tracks?.[b.tr] : undefined;
+    const sound = t && (settings.midiSounds || t.sound === 'drums') ? t.sound : undefined;
+    previewTimers.push(window.setTimeout(() => appOut.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur, true, sound), b.time * 1000 + 150));
   }
   const end = Math.max(...notes.map((n) => n.time + n.dur), 0);
   previewTimers.push(window.setTimeout(stopPreview, Math.min(40, end) * 1000 + 600));
@@ -703,6 +705,8 @@ function startGame() {
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
   game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, appOut, onHud, onEnd, demo);
+  game.mutedTracks = new Set(loadMuted(current.id));
+  renderTracksMenu();
   $('listen-btn').textContent = demo ? '🎹 Jouer moi-même' : '▶ Écouter le morceau';
   $('listen-btn').classList.toggle('primary', demo);
   // en écoute, pas d'écran « Prête ? » : la lecture démarre tout de suite
@@ -765,6 +769,77 @@ function onEnd(r: GameResult) {
 }
 
 // ---------------- Réglages ----------------
+
+// ---------- Menu des pistes d'accompagnement (MIDI) ----------
+const soundLabel = (s: string) => (s === 'drums' ? 'Batterie' : SOUNDS.find((x) => x.id === s)?.label ?? s);
+
+function renderTracksMenu() {
+  const tracks = current?.tracks ?? [];
+  $('tracks-menu').classList.toggle('hidden', !tracks.length);
+  if (!tracks.length) {
+    showTracksPop(false);
+    return;
+  }
+  const muted = game?.mutedTracks ?? new Set<number>();
+  const counts = new Map<number, number>();
+  for (const b of current?.backing ?? []) if (b.tr !== undefined) counts.set(b.tr, (counts.get(b.tr) ?? 0) + 1);
+  $('tracks-list').replaceChildren(
+    ...tracks.map((t, i) => {
+      const row = document.createElement('label');
+      row.className = 'tp-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !muted.has(i);
+      cb.addEventListener('change', () => setTrackMuted(i, !cb.checked));
+      const name = document.createElement('span');
+      name.className = 'tp-name';
+      name.textContent = t.name;
+      name.title = `${t.name} · ${counts.get(i) ?? 0} notes`;
+      const inst = document.createElement('span');
+      inst.className = 'tp-inst';
+      inst.textContent = soundLabel(t.sound);
+      row.append(cb, name, inst);
+      return row;
+    }),
+  );
+  const on = tracks.length - [...muted].filter((i) => i < tracks.length).length;
+  $('tracks-btn').textContent = `🎚 Pistes ${on}/${tracks.length} ▾`;
+  $<HTMLInputElement>('opt-midisounds').checked = settings.midiSounds;
+}
+
+function setTrackMuted(i: number, mute: boolean) {
+  if (!game || !current) return;
+  if (mute) game.mutedTracks.add(i);
+  else game.mutedTracks.delete(i);
+  saveMuted(current.id, [...game.mutedTracks].sort((a, b) => a - b));
+  renderTracksMenu();
+}
+
+function showTracksPop(open: boolean) {
+  const pop = $('tracks-pop');
+  pop.classList.toggle('hidden', !open);
+  if (open) {
+    // ouvert vers la gauche si le bouton est près du bord droit de l'écran
+    pop.style.left = '0';
+    const r = pop.getBoundingClientRect();
+    const over = r.right - (window.innerWidth - 16);
+    if (over > 0) pop.style.left = `${-over}px`;
+  }
+  $('tracks-btn').setAttribute('aria-expanded', String(open));
+}
+
+$('tracks-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  showTracksPop($('tracks-pop').classList.contains('hidden'));
+});
+$('tracks-pop').addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', () => showTracksPop(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') showTracksPop(false);
+});
+$('tracks-all').addEventListener('click', () => (current?.tracks ?? []).forEach((_, i) => setTrackMuted(i, false)));
+$('tracks-none').addEventListener('click', () => (current?.tracks ?? []).forEach((_, i) => setTrackMuted(i, true)));
+$<HTMLInputElement>('opt-midisounds').addEventListener('change', (e) => updateSettings({ midiSounds: (e.target as HTMLInputElement).checked }));
 
 function syncControls() {
   const hands = new Set(current?.notes.map((n) => n.hand) ?? []);

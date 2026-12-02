@@ -86,6 +86,18 @@
         <label class="toggle"><input type="checkbox" id="opt-labels" /> Noms des notes</label>
         <label class="toggle" title="1 pouce, 2 index, 3 majeur, 4 annulaire, 5 auriculaire"><input type="checkbox" id="opt-fingers" /> Doigtés</label>
         <label class="toggle"><input type="checkbox" id="opt-accomp" /> Accompagnement</label>
+        <div class="tracks-menu hidden" id="tracks-menu">
+          <button id="tracks-btn" class="btn small" aria-haspopup="true" aria-expanded="false">🎚 Pistes ▾</button>
+          <div id="tracks-pop" class="tracks-pop hidden" role="menu">
+            <div class="tp-head">Pistes d'accompagnement</div>
+            <div id="tracks-list"></div>
+            <div class="tp-actions">
+              <button id="tracks-all" class="btn small">Tout activer</button>
+              <button id="tracks-none" class="btn small">Tout couper</button>
+            </div>
+            <label class="toggle tp-sounds"><input type="checkbox" id="opt-midisounds" /> Sons des instruments du MIDI</label>
+          </div>
+        </div>
         <label class="sound">Son <select id="opt-sound"></select> <span id="sound-state" class="muted"></span></label>
         <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
         <label class="toggle"><input type="checkbox" id="opt-pianoout" /> 🎹 Faire jouer le piano</label>

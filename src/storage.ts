@@ -23,14 +23,14 @@ function write(key: string, value: unknown): boolean {
 }
 
 // Format compact pour économiser l'espace : [midi, time, dur, hand]
-type Packed = Omit<Song, 'notes' | 'backing'> & { c?: [number, string][] } & { n: [number, number, number, 0 | 1][]; b?: [number, number, number, number][] };
+type Packed = Omit<Song, 'notes' | 'backing'> & { c?: [number, string][] } & { n: [number, number, number, 0 | 1][]; b?: number[][] };
 
 export function loadUserSongs(): Song[] {
   return read<Packed[]>(K_SONGS, []).map(({ n, b, c, ...s }) => ({
     ...s,
     ...(c ? { chords: c.map(([time, name]) => ({ time, name })) } : {}),
     notes: n.map(([midi, time, dur, h]) => ({ midi, time, dur, hand: h ? 'R' : 'L' })),
-    ...(b ? { backing: b.map(([midi, time, dur, vel]) => ({ midi, time, dur, vel })) } : {}),
+    ...(b ? { backing: b.map(([midi, time, dur, vel, tr]) => ({ midi, time, dur, vel, ...(tr !== undefined ? { tr } : {}) })) } : {}),
   }));
 }
 
@@ -40,7 +40,7 @@ export function saveUserSongs(songs: Song[]): boolean {
     ...s,
     ...(chords?.length ? { c: chords.map((x) => [r3(x.time), x.name] as [number, string]) } : {}),
     n: notes.map((x) => [x.midi, r3(x.time), r3(x.dur), x.hand === 'R' ? 1 : 0]),
-    ...(backing?.length ? { b: backing.map((x) => [x.midi, r3(x.time), r3(x.dur), x.vel ?? 70] as [number, number, number, number]) } : {}),
+    ...(backing?.length ? { b: backing.map((x) => [x.midi, r3(x.time), r3(x.dur), x.vel ?? 70, ...(x.tr !== undefined ? [x.tr] : [])]) } : {}),
   }));
   return write(K_SONGS, packed);
 }
@@ -62,6 +62,20 @@ export function saveBest(key: string, b: Best): boolean {
   all[key] = { stars: Math.max(b.stars, prev?.stars ?? 0), score: Math.max(b.score, prev?.score ?? 0), accuracy: Math.max(b.accuracy, prev?.accuracy ?? 0) };
   write(K_BEST, all);
   return true;
+}
+
+const K_MUTED = 'pr.muted.v1';
+
+/** Pistes d'accompagnement coupées, par morceau */
+export function loadMuted(songId: string): number[] {
+  return read<Record<string, number[]>>(K_MUTED, {})[songId] ?? [];
+}
+
+export function saveMuted(songId: string, tracks: number[]) {
+  const all = read<Record<string, number[]>>(K_MUTED, {});
+  if (tracks.length) all[songId] = tracks;
+  else delete all[songId];
+  write(K_MUTED, all);
 }
 
 export function loadSettings(): Settings {

@@ -1,5 +1,5 @@
 import type { InputManager } from './input';
-import type { Synth } from './synth';
+import type { Synth, TrackSound } from './synth';
 
 /**
  * Notes jouées par l'app elle-même (mode écoute, accompagnement, écoute d'une conversion) :
@@ -24,9 +24,10 @@ export class AppOutput {
   }
 
   /** `light` : note d'accompagnement (moins de calcul, voir Synth) */
-  noteOn(midi: number, velocity = 80, duration?: number, light = false) {
-    if (this.toPiano) this.input.sendNote(midi, velocity, duration);
-    else this.synth.noteOn(midi, velocity, duration, { light });
+  /** `sound` : instrument d'une piste MIDI (la batterie est toujours jouée par l'ordinateur) */
+  noteOn(midi: number, velocity = 80, duration?: number, light = false, sound?: TrackSound) {
+    if (this.toPiano && sound !== 'drums') this.input.sendNote(midi, velocity, duration);
+    else this.synth.noteOn(midi, velocity, duration, { light, sound });
   }
 
   noteOff(midi: number) {

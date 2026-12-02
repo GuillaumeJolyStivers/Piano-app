@@ -73,7 +73,9 @@ export class Game {
   private autoPtr = 0;
   private backing: BackingNote[] = [];
   private backPtr = 0;
-  private lastBacking = new Map<number, number>();
+  private lastBacking = new Map<string, number>();
+  /** Pistes d'accompagnement coupées (indices dans song.tracks) */
+  mutedTracks = new Set<number>();
   private wasWaiting = false;
   private lastHud = 0;
   private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
@@ -374,12 +376,17 @@ export class Game {
     while (this.backPtr < this.backing.length && this.backing[this.backPtr].time <= nt) {
       const b = this.backing[this.backPtr++];
       if (!(this.demo || this.settings.accompaniment)) continue;
-      // même note déjà lancée à l'instant par une autre piste (doublure) : inutile de la rejouer
-      const last = this.lastBacking.get(b.midi);
-      if (last !== undefined && b.time - last < 0.03) continue;
-      this.lastBacking.set(b.midi, b.time);
+      if (b.tr !== undefined && this.mutedTracks.has(b.tr)) continue;
+      const track = b.tr !== undefined ? this.song.tracks?.[b.tr] : undefined;
+      const drums = track?.sound === 'drums';
+      const sound = drums || (track && this.settings.midiSounds) ? track!.sound : undefined;
+      // même note déjà lancée à l'instant par une autre piste au même son (doublure) : inutile de la rejouer
+      const key = `${sound ?? ''}:${b.midi}`;
+      const last = this.lastBacking.get(key);
+      if (last !== undefined && Math.abs(b.time - last) < 0.03) continue;
+      this.lastBacking.set(key, b.time);
       // plus discret que les mains, pour que la mélodie reste au premier plan
-      this.out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.dur / this.settings.speed, true);
+      this.out.noteOn(b.midi, Math.round((b.vel ?? 70) * (drums ? 0.5 : 0.6)), b.dur / this.settings.speed, true, sound);
     }
 
     this.t = nt;
