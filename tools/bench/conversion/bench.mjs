@@ -233,6 +233,11 @@ for (const S of SONGS) {
       const fa = onsetF1(allA, rawIn, 0.05), fm = melA.length ? onsetF1(melA, rawIn, 0.08) : null;
       row.rawF = fa.f1; row.rawMelRecall = fm?.recall;
       txt += `\n        notes brutes ${rawIn.length} : F1 ${pct(fa.f1)} (préc. ${pct(fa.precision)}, rappel ${pct(fa.recall)})${fm ? ` | mélodie entendue ${pct(fm.recall)}` : ''}`;
+      if (process.env.INSTDBG && melA.length && rawIn[0]?.inst) {
+        // par instrument reconnu : part de la mélodie de référence et part de ses notes qui sont la mélodie
+        const by = {}; for (const n of rawIn) (by[n.inst] ??= []).push(n);
+        txt += '\n        par instrument : ' + Object.entries(by).sort((x, y) => y[1].length - x[1].length).slice(0, 6).map(([k, ns]) => { const f = onsetF1(melA, ns, 0.08); return `${k} ${ns.length} (mél. ${pct(f.recall)}, préc. ${pct(f.precision)})`; }).join(' · ');
+      }
     }
     if (process.env.MDBG && melA.length) {
       const [x0, x1] = process.env.MDBG.split('-').map(Number); const out = [];
