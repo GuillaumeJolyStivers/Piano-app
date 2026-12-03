@@ -36,7 +36,7 @@ export const ARR = {
   lhRange: [36, 57] as [number, number],
   /** centre préféré de la main gauche, et force qui l'y ramène (évite qu'elle dérive vers un bord) */
   lhCenter: 47,
-  lhCenterW: 0.2,
+  lhCenterW: 0.5,
 };
 
 const EPS = 1e-3;
