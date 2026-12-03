@@ -4,6 +4,7 @@ import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import type { Song } from './types';
 import { beatSalience } from './beat-net';
 import type { NetsResult } from './nets-config';
+import { resample, toMono } from './resample';
 
 export type Progress = (stage: string, pct: number) => void;
 
@@ -11,7 +12,14 @@ const SAMPLE_RATE = 22050; // fréquence attendue par Basic Pitch
 
 async function decodeFile(file: File): Promise<AudioBuffer> {
   const buf = await file.arrayBuffer();
-  const ctx = new AudioContext();
+  // décodage à 44,1 kHz (fréquence de la plupart des MP3 et du modèle de séparation) : pas de
+  // rééchantillonnage inutile ; le navigateur choisit sinon la fréquence de la carte son
+  let ctx: AudioContext;
+  try {
+    ctx = new AudioContext({ sampleRate: 44100 });
+  } catch {
+    ctx = new AudioContext();
+  }
   try {
     return await ctx.decodeAudioData(buf);
   } catch {
@@ -21,20 +29,13 @@ async function decodeFile(file: File): Promise<AudioBuffer> {
   }
 }
 
-/** Rééchantillonne (et mélange en mono si channels = 1) avec le moteur audio du navigateur. */
-async function render(buffer: AudioBuffer, rate: number, channels: number): Promise<AudioBuffer> {
-  const off = new OfflineAudioContext(channels, Math.ceil(buffer.duration * rate), rate);
-  const src = off.createBufferSource();
-  src.buffer = buffer;
-  src.connect(off.destination);
-  src.start();
-  return off.startRendering();
+/** Mono, rééchantillonné proprement (voir resample.ts : pas l'interpolation linéaire du navigateur) */
+function monoAt(buffer: AudioBuffer, rate: number): Float32Array {
+  return resample(toMono(buffer), buffer.sampleRate, rate);
 }
 
-async function monoTo22k(data: Float32Array, rate: number, target = SAMPLE_RATE): Promise<Float32Array> {
-  const b = new AudioBuffer({ length: data.length, sampleRate: rate, numberOfChannels: 1 });
-  b.getChannelData(0).set(data);
-  return (await render(b, target, 1)).getChannelData(0);
+function monoTo22k(data: Float32Array, rate: number, target = SAMPLE_RATE): Float32Array {
+  return resample(data, rate, target);
 }
 
 /** Temps et accords par les petits réseaux (facultatif : ce qui échoue revient à null) */
@@ -73,7 +74,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
     onProgress(slow ? `${label} (mode de secours, plus lent)…` : `${label}…`, from + p * (to - from));
 
   if (!separateStems) {
-    const audio = (await render(decoded, SAMPLE_RATE, 1)).getChannelData(0);
+    const audio = monoAt(decoded, SAMPLE_RATE);
     onProgress("Chargement de l'IA de transcription…", 0.05);
     const out = await transcribe(audio, listen(0.08, 0.88, 'Écoute du morceau et détection des notes'));
     console.info(`Transcription terminée (calcul : ${out.backend})`);
@@ -88,8 +89,8 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   const { separate, SEPARATION_RATE, isModelCached } = await import('./separate');
   const cached = await isModelCached();
   const sepFrom = cached ? 0.04 : 0.3;
-  const stereo = await render(decoded, SEPARATION_RATE, 2);
-  const stems = await separate(stereo.getChannelData(0), stereo.getChannelData(1), (stage, p, detail) => {
+  const chan = (c: number) => resample(decoded.getChannelData(Math.min(c, decoded.numberOfChannels - 1)), decoded.sampleRate, SEPARATION_RATE);
+  const stems = await separate(chan(0), chan(1), (stage, p, detail) => {
     if (stage === 'download') onProgress(`Téléchargement du modèle de séparation (une seule fois) : ${detail}`, 0.02 + p * 0.27);
     else if (stage === 'load') onProgress('Préparation du modèle de séparation…', sepFrom - 0.01);
     else onProgress(`Séparation des instruments : segment ${detail}…`, sepFrom + p * (0.7 - sepFrom));
@@ -99,16 +100,16 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   // mélange sans batterie, pour la tonalité, le tempo et les accords
   const noDrums = new Float32Array(stems.vocals.length);
   for (let i = 0; i < noDrums.length; i++) noDrums[i] = stems.vocals[i] + stems.bass[i] + stems.other[i];
-  const mix = await transcribe(await monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.78, 'Détection des notes (tous les instruments sauf la batterie)'));
-  const vocals = await transcribe(await monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.78, 0.86, 'Détection de la mélodie chantée'));
-  const bass = await transcribe(await monoTo22k(stems.bass, SEPARATION_RATE), listen(0.86, 0.91, 'Détection de la ligne de basse'));
+  const mix = await transcribe(monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.78, 'Détection des notes (tous les instruments sauf la batterie)'));
+  const vocals = await transcribe(monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.78, 0.86, 'Détection de la mélodie chantée'));
+  const bass = await transcribe(monoTo22k(stems.bass, SEPARATION_RATE), listen(0.86, 0.91, 'Détection de la ligne de basse'));
   // suivi de la voix (SwiftF0) : la mélodie chantée, plus complète qu'avec Basic Pitch
   const { trackVoice, voiceNotes } = await import('./voice');
-  const track = await trackVoice(await monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
+  const track = await trackVoice(monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
     onProgress('Suivi de la voix (mélodie chantée)…', 0.91 + p * 0.02),
   );
   const voice = track ? voiceNotes(track) : undefined;
-  const nets = await netsOf((await render(decoded, SAMPLE_RATE, 1)).getChannelData(0), onProgress, 0.93, 0.98);
+  const nets = await netsOf(monoAt(decoded, SAMPLE_RATE), onProgress, 0.93, 0.98);
   onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.97);
   const result = reanalyze(
     {
