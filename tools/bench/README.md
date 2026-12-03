@@ -44,7 +44,9 @@ Réglages à essayer sans toucher au code (variables d'environnement, `clé=vale
 
 ## Préparer les données d'un morceau
 
-Serveur de développement sur le port 4175 (`npx vite --port 4175`), puis :
+Serveur de développement sur le port 4175 (`npx vite --port 4175`). Si un fichier source de l'app est
+modifié pendant un calcul, Vite recharge la page : les scripts le détectent et relancent le calcul
+(`data-prep/run-page.cjs`, 3 essais). Puis :
 
 ```bash
 node tools/bench/data-prep/dump.cjs tools/bench/data <nom>        # Basic Pitch
