@@ -85,6 +85,12 @@ for (const S of SONGS) {
     if (mode === 'B') { if (!fs.existsSync(`${dir}/audio/${S.audio}.sep.json`)) continue; const sep = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.sep.json`)); raw = M.notesFromModel(sep.frames, sep.onsets, 0.5); stems = M.stemNotes(sep, 0.5);
       const vt = `${dir}/audio/${S.audio}.voicetrack.f32`;
       if (!process.env.NOVOICE && fs.existsSync(vt)) { const b = fs.readFileSync(vt); const a = new Float32Array(b.buffer, b.byteOffset, b.length / 4); const n = a.length / 3; stems.voice = M.voiceNotes({ pitch: a.slice(0, n), confidence: a.slice(n, 2 * n), loudness: a.slice(2 * n) }); } }
+    else if (mode === 'M') {
+      // MuScriptor (data-prep/muscriptor.py) à la place de Basic Pitch ; MSC=small|medium
+      const f = `${dir}/audio/${S.audio}.msc-${process.env.MSC ?? 'small'}.json`;
+      if (!fs.existsSync(f)) continue;
+      raw = JSON.parse(fs.readFileSync(f)).notes.map((n) => ({ midi: n.pitch, time: n.start, dur: Math.max(0.03, n.end - n.start), amp: 0.6, onset: 0.9, inst: n.inst }));
+    }
     else { if (!fs.existsSync(`${dir}/audio/${S.audio}.bp.json`)) continue; const bp = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.bp.json`)); raw = M.notesFromModel(bp.frames, bp.onsets, 0.5); }
     // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s
     // écart de vitesse possible entre le MIDI et l'enregistrement : on cherche aussi l'échelle
@@ -217,6 +223,14 @@ for (const S of SONGS) {
     const row = { song: S.id, mode, bpm: a.bpm, midiBpm: +midiBpm.toFixed(1), beatF, barF, chord: ok / tot, root: okRoot / tot };
     row.meter = a.beatsPerBar; row.refMeter = ts;
     let txt = `${S.id.padEnd(5)}${mode}${a.melodySrc ? '♪' : ' '}| mesure ${a.beatsPerBar}${a.beatsPerBar === ts ? '' : ` (≠ ${ts})`} [${Object.entries(a.meterScores ?? {}).map(([m, v]) => m + ':' + v.toFixed(2)).join(' ')}] | tempo ${String(a.bpm).padStart(3)} (MIDI ${midiBpm.toFixed(0)}) | temps F ${pct(beatF)} | 1ers temps F ${pct(barF)} | accords ${pct(ok / tot)} (fond. ${pct(okRoot / tot)})`;
+    {
+      // transcription brute (avant analyse) : notes exactes (hauteur, début à 50 ms) contre toutes les notes du
+      // MIDI, et part de la mélodie de référence entendue par le modèle
+      const rawIn = raw.filter((n) => n.time > 0.5 && n.time < S.end);
+      const fa = onsetF1(allA, rawIn, 0.05), fm = melA.length ? onsetF1(melA, rawIn, 0.08) : null;
+      row.rawF = fa.f1; row.rawMelRecall = fm?.recall;
+      txt += `\n        notes brutes ${rawIn.length} : F1 ${pct(fa.f1)} (préc. ${pct(fa.precision)}, rappel ${pct(fa.recall)})${fm ? ` | mélodie entendue ${pct(fm.recall)}` : ''}`;
+    }
     if (process.env.MDBG && melA.length) {
       const [x0, x1] = process.env.MDBG.split('-').map(Number); const out = [];
       for (let t = x0; t < x1; t += rb / 2) { const nm = (ns) => ns.filter((n) => t >= n.time - 0.03 && t < n.time + n.dur).map((n) => FR[n.midi % 12] + (Math.floor(n.midi / 12) - 1)).join('/') || '-';
