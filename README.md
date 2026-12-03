@@ -50,7 +50,9 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   glissement façon laser), effets (chorus, écho, réverbération, son de puce, volume). Treize modèles pour
   démarrer et un bouton « Surprise ! ». On écoute en direct au piano ou sur le clavier à l'écran, avec
   l'onde dessinée en temps réel. Les sons enregistrés apparaissent dans « Mes sons », partout où l'on
-  choisit un son (jeu, feuilles, export audio), et sont gardés dans le navigateur.
+  choisit un son (jeu, feuilles, export audio), et sont gardés dans le navigateur. **Export / import** :
+  un son ou tous les sons dans un fichier, pour les retrouver sur un autre ordinateur ou les partager
+  (réglages vérifiés à l'import, sans doublon).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
 - **Chansons de départ** du niveau 1 au niveau 4.
 - **Éditeur de morceaux** (« piano roll ») : corriger un morceau converti ou en écrire un de zéro.

@@ -10,6 +10,9 @@ import { DEFAULT_PATCH, PATCH_PRESETS, setCustomSounds, setEditingPatch, WAVETAB
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
+/** Identifiant des fichiers de sons exportés */
+const SOUND_FILE_FORMAT = 'piano-rythme-sons';
+
 type Param =
   | { key: keyof Patch; label: string; type: 'range'; min: number; max: number; step: number; fmt: (v: number) => string; hint?: string }
   | { key: keyof Patch; label: string; type: 'select'; options: [string, string][]; num?: boolean; hint?: string };
@@ -109,6 +112,28 @@ const GROUPS: { title: string; params: Param[]; wavetable?: boolean }[] = [
     ],
   },
 ];
+
+/**
+ * Réglages lus dans un fichier : seuls les réglages connus sont gardés, nombres ramenés dans leurs
+ * limites, choix parmi les valeurs possibles ; le reste prend la valeur par défaut. null si illisible.
+ */
+function cleanPatch(raw: unknown): Patch | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as Record<string, unknown>;
+  const out: Patch = { ...DEFAULT_PATCH, wtDraw: [...DEFAULT_PATCH.wtDraw] };
+  const o = out as unknown as Record<string, unknown>;
+  for (const g of GROUPS) {
+    for (const p of g.params) {
+      const v = src[p.key];
+      if (p.type === 'range') {
+        if (typeof v === 'number' && Number.isFinite(v)) o[p.key] = Math.min(p.max, Math.max(p.min, v));
+      } else if (p.options.some(([val]) => (p.num ? Number(val) === v : val === v))) o[p.key] = v;
+    }
+  }
+  const d = src.wtDraw;
+  if (Array.isArray(d) && d.length === 64 && d.every((x) => typeof x === 'number' && Number.isFinite(x))) out.wtDraw = d.map((x) => Math.max(-1, Math.min(1, x)));
+  return out;
+}
 
 export interface SoundEditorDeps {
   synth: Synth;
@@ -441,6 +466,8 @@ export class SoundEditor {
     $('snd-status').textContent = (this.editing ? 'Modification d’un de tes sons' : 'Nouveau son') + (this.dirty ? ' · non enregistré' : '');
     $<HTMLButtonElement>('snd-delete').disabled = !this.editing;
     $<HTMLButtonElement>('snd-dup').disabled = !this.editing;
+    $<HTMLButtonElement>('snd-export-one').disabled = !this.editing || this.dirty;
+    $<HTMLButtonElement>('snd-export-all').disabled = !loadCustomSounds().length;
   }
 
   /** Un son au hasard, dans des réglages qui restent musicaux */
@@ -543,6 +570,78 @@ export class SoundEditor {
     this.renderList();
     this.syncStatus();
     this.deps.onChange();
+  }
+
+  // ------------------------------------------------------------------ fichiers de sons
+
+  /** Fichier de sons : à garder, à copier sur un autre ordinateur ou à partager */
+  private exportSounds(list: CustomSound[], name: string) {
+    if (!list.length) return;
+    const data = { format: SOUND_FILE_FORMAT, version: 1, sounds: list.map((x) => ({ name: x.name, patch: x.patch })) };
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const base = `Piano Rythme - ${name}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${base}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    this.deps.toast(list.length > 1 ? `${list.length} sons enregistrés dans un fichier.` : `« ${list[0].name} » enregistré dans un fichier.`);
+  }
+
+  /** Ajoute les sons d'un fichier (réglages vérifiés un par un ; pas de doublon) */
+  private async importSounds(file: File) {
+    let data: unknown;
+    try {
+      if (file.size > 2_000_000) throw new Error('trop gros');
+      data = JSON.parse(await file.text());
+    } catch {
+      this.deps.toast('Ce fichier n’est pas un fichier de sons de Piano Rythme.');
+      return;
+    }
+    const raw = (data as { format?: unknown; sounds?: unknown })?.sounds;
+    if ((data as { format?: unknown })?.format !== SOUND_FILE_FORMAT || !Array.isArray(raw)) {
+      this.deps.toast('Ce fichier n’est pas un fichier de sons de Piano Rythme.');
+      return;
+    }
+    const mine = loadCustomSounds();
+    const same = (a: Patch, b: Patch) => JSON.stringify(a) === JSON.stringify(b);
+    let added = 0;
+    let skipped = 0;
+    for (const item of raw.slice(0, 200)) {
+      const patch = cleanPatch((item as { patch?: unknown })?.patch);
+      const nm = String((item as { name?: unknown })?.name ?? '').trim().slice(0, 40) || 'Son importé';
+      if (!patch) {
+        skipped++;
+        continue;
+      }
+      // déjà là (même nom, mêmes réglages) : rien à faire
+      if (mine.some((m) => m.name === nm && same({ ...DEFAULT_PATCH, ...m.patch }, patch))) {
+        skipped++;
+        continue;
+      }
+      // même nom, réglages différents : le son importé prend un nom distinct
+      let name = nm;
+      for (let k = 2; mine.some((m) => m.name === name); k++) name = `${nm} (${k})`;
+      mine.push({ id: `c:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, patch });
+      added++;
+    }
+    if (added && !saveCustomSounds(mine)) {
+      this.deps.toast('Les sons n’ont pas pu être enregistrés (espace plein ?).');
+      return;
+    }
+    setCustomSounds(mine);
+    setEditingPatch(this.patch);
+    this.renderList();
+    this.syncStatus();
+    if (added) this.deps.onChange();
+    this.deps.toast(
+      added
+        ? `${added} son${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} à Mes sons${skipped ? ` (${skipped} déjà présent${skipped > 1 ? 's' : ''} ou illisible${skipped > 1 ? 's' : ''})` : ''}.`
+        : 'Aucun nouveau son : ils sont déjà tous dans Mes sons.',
+    );
   }
 
   private duplicate() {
@@ -686,6 +785,17 @@ export class SoundEditor {
     $('snd-save').addEventListener('click', () => this.save());
     $('snd-delete').addEventListener('click', () => this.remove());
     $('snd-dup').addEventListener('click', () => this.duplicate());
+    $('snd-export-one').addEventListener('click', () => {
+      const x = loadCustomSounds().find((m) => m.id === this.editing);
+      if (x) this.exportSounds([x], x.name);
+    });
+    $('snd-export-all').addEventListener('click', () => this.exportSounds(loadCustomSounds(), 'mes sons'));
+    $<HTMLInputElement>('snd-import').addEventListener('change', async (e) => {
+      const input = e.target as HTMLInputElement;
+      const file = input.files?.[0];
+      input.value = '';
+      if (file) await this.importSounds(file);
+    });
     $('snd-demo').addEventListener('click', () => this.demo());
     $('snd-back').addEventListener('click', () => {
       if (this.canLeave()) this.deps.onClose();

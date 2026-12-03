@@ -285,6 +285,14 @@
             <button id="snd-dup" class="btn small">⧉ Copier</button>
             <button id="snd-delete" class="btn small">🗑 Supprimer</button>
           </div>
+          <div class="snd-actions">
+            <button id="snd-export-one" class="btn small" title="Enregistrer ce son dans un fichier (pour un autre ordinateur, ou pour le partager)">⬇ Ce son</button>
+            <button id="snd-export-all" class="btn small" title="Enregistrer tous tes sons dans un fichier">⬇ Tous</button>
+          </div>
+          <label class="btn small snd-import" title="Ajouter les sons d'un fichier exporté depuis Piano Rythme">
+            ⬆ Importer des sons…
+            <input id="snd-import" type="file" accept=".json,application/json" hidden />
+          </label>
           <h3>Partir d'un modèle</h3>
           <div id="snd-presets" class="snd-list"></div>
           <button id="snd-random" class="btn small">🎲 Surprise !</button>

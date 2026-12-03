@@ -369,3 +369,5 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 #snd-wt-draw { width: 100%; height: 110px; border-radius: 8px; display: block; cursor: crosshair; touch-action: none; border: 1px dashed var(--line); }
 .snd-wt-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 @media (max-width: 760px) { .snd-group.wide { grid-template-columns: 1fr; } }
+
+.snd-import { display: inline-block; margin-bottom: 6px; cursor: pointer; }
