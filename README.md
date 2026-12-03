@@ -82,9 +82,12 @@ npm run dev
 - [x] Piano 16-bit style console SNES
 - [x] Mode écoute joué par le piano lui-même (sortie MIDI) — à confirmer sur le Startone FP-90
 - [x] Accompagnement MIDI : menu des pistes, instruments d'origine, batterie
-- [ ] **En cours** : affiner la conversion MP3 → morceau jouable (comparaison avec les MIDI d'origine de plusieurs albums)
+- [x] Conversion MP3 : accords par réseau ChordNet, temps par Beat This!, mélodie chantée par SwiftF0
+- [ ] **En cours** : affiner la conversion MP3 → morceau jouable (banc d'essai avec les MIDI d'origine ;
+  il manque des mélodies chantées de référence, par exemple des fichiers UltraStar)
+- [ ] Arrangeur débutant : peu de déplacements de main, refrains arrangés une fois puis réutilisés
 - [ ] Conversion en pistes séparées (chant, basse, batterie, autres) avec le menu des pistes, comme un import MIDI
-- [ ] Claviers avec moins de touches (61, 49, 37…) : choix du clavier, morceaux ramenés dans la tessiture disponible
+- [x] Claviers avec moins de touches (61, 49, 37, 25…) : modèle reconnu, calibrage, morceaux ramenés sur le clavier
 - [ ] Applications de bureau Mac, Windows et Linux (Tauri, MIDI natif) — à la fin, une fois la version web satisfaisante
 
 ## Crédits
@@ -94,3 +97,10 @@ npm run dev
 - Séparation des instruments : [HTDemucs](https://github.com/facebookresearch/demucs) de Meta (licence MIT),
   version ONNX et code de pré/post-traitement de [demucs-web](https://github.com/timcsy/demucs-web) (licence MIT),
   exécutés avec [ONNX Runtime Web](https://onnxruntime.ai) (licence MIT).
+- Accords : réseau ChordNet de [ChordMini](https://github.com/ptnghia-j/ChordMini) (licence MIT),
+  export ONNX de [musetric/chordmini-onnx](https://huggingface.co/musetric/chordmini-onnx).
+- Temps et mesures : [Beat This!](https://github.com/CPJKU/beat_this) de l'Institut de perception
+  computationnelle de la JKU Linz (licence MIT), export ONNX de
+  [openmirlab/beat-this-onnx](https://huggingface.co/openmirlab/beat-this-onnx) ; filtres mel de
+  [musetric/beat-this-onnx](https://huggingface.co/musetric/beat-this-onnx).
+- Suivi de la voix chantée : [SwiftF0](https://pypi.org/project/swift-f0/) de Lars Nieradzik (licence MIT).

@@ -99,6 +99,7 @@ async function chords(audio: Float32Array, progress: (p: number) => void): Promi
 
 self.onmessage = async (e: MessageEvent<{ audio: Float32Array; melUrl: string }>) => {
   const post = (m: NetsMessage, transfer: Transferable[] = []) => self.postMessage(m, transfer);
+  ort.env.logLevel = 'error'; // avertissements internes sans conséquence
   ort.env.wasm.wasmPaths = { wasm: new URL(ortWasmUrl, self.location.href).href };
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
   const result: NetsResult = { chordLogits: null, beatLogits: null };

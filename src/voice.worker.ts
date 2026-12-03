@@ -13,7 +13,8 @@ self.onmessage = async (e: MessageEvent<{ audio: Float32Array; modelUrl: string 
   const post = (m: VoiceMessage, transfer: Transferable[] = []) => self.postMessage(m, transfer);
   try {
     const { audio, modelUrl } = e.data;
-    ort.env.wasm.wasmPaths = { wasm: new URL(ortWasmUrl, self.location.href).href };
+    ort.env.logLevel = 'error'; // avertissements internes sans conséquence
+  ort.env.wasm.wasmPaths = { wasm: new URL(ortWasmUrl, self.location.href).href };
     ort.env.wasm.numThreads = 1;
     const res = await fetch(modelUrl);
     if (!res.ok) throw new Error(`Modèle de voix introuvable (HTTP ${res.status}).`);
