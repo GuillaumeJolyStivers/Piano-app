@@ -92,7 +92,10 @@ for (const S of SONGS) {
       raw = JSON.parse(fs.readFileSync(f)).notes.map((n) => ({ midi: n.pitch, time: n.start, dur: Math.max(0.03, n.end - n.start), amp: 0.6, onset: 0.9, inst: n.inst }));
     }
     else { if (!fs.existsSync(`${dir}/audio/${S.audio}.bp.json`)) continue; const bp = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.bp.json`)); raw = M.notesFromModel(bp.frames, bp.onsets, 0.5); }
-    // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s
+    // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s ; en mode M, calage fait sur
+    // Basic Pitch (comme le mode A) pour comparer les transcriptions sur le même calage
+    const bpf = `${dir}/audio/${S.audio}.bp.json`;
+    const ar = mode === 'M' && fs.existsSync(bpf) ? (() => { const bp = JSON.parse(fs.readFileSync(bpf)); return M.notesFromModel(bp.frames, bp.onsets, 0.5); })() : raw;
     // écart de vitesse possible entre le MIDI et l'enregistrement : on cherche aussi l'échelle
     let scale = 1, g = 0, bestM = -1;
     if (S.midiBars) {
@@ -105,7 +108,7 @@ for (const S of SONGS) {
       for (let i = 0; i + 1 < data.length; i += 4) if (Math.abs(data.readInt16LE(i)) > 600) { i0 = i / 4; break; }
       g = i0 / 44100 - Math.min(...all0.map((n) => n.time));
     } else for (const k of [1, 0.96, 0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.04, 1.05]) {
-      const r = align(all0.map((n) => ({ ...n, time: n.time * k })), raw.filter((n) => n.time < 70), -40, 40);
+      const r = align(all0.map((n) => ({ ...n, time: n.time * k })), ar.filter((n) => n.time < 70), -40, 40);
       if (r.matched > bestM * 1.05) { bestM = r.matched; scale = k; g = r.offset; }
     }
     const scl = (ns) => ns.map((n) => ({ ...n, time: n.time * scale, dur: n.dur * scale }));
@@ -113,7 +116,7 @@ for (const S of SONGS) {
     const pick = (ids) => scl(pick0(ids));
     const pts = [];
     for (let c = 10; c < (S.midiBars ? 0 : S.end - 5); c += 5) {
-      const r = raw.filter((n) => n.time >= c - 10 && n.time < c + 10);
+      const r = ar.filter((n) => n.time >= c - 10 && n.time < c + 10);
       const tn = all.filter((n) => n.time + g >= c - 12 && n.time + g < c + 12);
       if (r.length < 20 || tn.length < 20) continue;
       const { offset, matched } = align(tn, r, g - 1.5, g + 1.5);
