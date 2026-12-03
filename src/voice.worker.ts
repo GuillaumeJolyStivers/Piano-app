@@ -18,7 +18,7 @@ self.onmessage = async (e: MessageEvent<{ audio: Float32Array; modelUrl: string 
     ort.env.wasm.numThreads = 1;
     const res = await fetch(modelUrl);
     if (!res.ok) throw new Error(`Modèle de voix introuvable (HTTP ${res.status}).`);
-    const session = await ort.InferenceSession.create(await res.arrayBuffer(), { executionProviders: ['wasm'] });
+    const session = await ort.InferenceSession.create(await res.arrayBuffer(), { executionProviders: ['wasm'], logSeverityLevel: 3 });
     const { hop, window: W, left: LEFT, lookahead: LA } = SWIFT;
     const n = Math.max(1, Math.floor(audio.length / hop));
     const pitch = new Float32Array(n);

@@ -24,7 +24,7 @@ const S = process.argv[2];
   await p.waitForTimeout(400);
   const songs = await p.evaluate(() => JSON.parse(localStorage.getItem('pr.songs.v1')));
   console.log('enregistré :', songs[0].title, '|', songs[0].subtitle, '| clavier', songs[0].n.length, '| mélodie guide', songs[0].b?.length, '| accords', songs[0].c?.length);
-  await p.click('#user-list .song-card');
+  await p.click('#user-list .song-card:not(.create-card)');
   await p.click('#locate-skip').catch(() => {});
   await p.click('#start-listen');
   await p.waitForTimeout(9000);

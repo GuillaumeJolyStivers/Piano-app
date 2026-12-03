@@ -195,6 +195,7 @@ for (const S of SONGS) {
     txt += `\n        échelle ${scale}, calage ${g.toFixed(2)} s, dérive ${(Math.min(...offs) - g).toFixed(2)}..${(Math.max(...offs) - g).toFixed(2)} s | confusions : ${Object.entries(conf).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + '×' + v).join(' ')}`;
     if (process.env.PLAY) for (const d of ['easy', 'medium', 'full']) {
       const ar = M.arrangeSong(a, { difficulty: d, easyKey: true });
+      if (process.env.REPDBG && d === 'medium' && M.REP.last) { const L = M.REP.last; txt += `\n        répétitions : ${L.bars} mesures, classes ${JSON.stringify(L.classes)} | meilleurs décalages ${[...L.bestByLag].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([l, v]) => l + ':' + v).join(' ')}`; }
       txt += `
         ${d.padEnd(6)} ${M.playabilityText(ar.notes, a.bpm, a.offset)}`;
       if (melA.length) {

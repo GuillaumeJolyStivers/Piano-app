@@ -69,13 +69,13 @@ async function getSession(onProgress: SeparationProgress, forceCpu = false) {
       const hasGpu = !forceCpu && 'gpu' in navigator && !!(await (navigator as any).gpu?.requestAdapter?.().catch(() => null));
       if (hasGpu) {
         try {
-          const session = await ort.InferenceSession.create(model, { executionProviders: ['webgpu'], graphOptimizationLevel: 'basic' });
+          const session = await ort.InferenceSession.create(model, { executionProviders: ['webgpu'], graphOptimizationLevel: 'basic', logSeverityLevel: 3 });
           return { session, device: 'webgpu' as const };
         } catch (e) {
           console.warn('WebGPU indisponible pour la séparation, bascule sur le processeur', e);
         }
       }
-      const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'basic' });
+      const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'basic', logSeverityLevel: 3 });
       return { session, device: 'wasm' as const };
     })();
     sessionPromise.catch(() => (sessionPromise = null));

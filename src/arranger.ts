@@ -171,13 +171,21 @@ export function nearestBass(pc: number, prev: number | null): number {
 
 /** Réglages du repérage des répétitions */
 export const REP = {
-  use: true,
+  /** désactivé : sur le banc d'essai (Tea, Skyfall, YMCA), le vote entre répétitions corrige moins
+   * d'erreurs qu'il n'en crée ; à réessayer avec plus de chansons entières */
+  use: false,
   /** ressemblance minimale de deux mesures (accords + mélodie, 0..1) */
   sim: 0.6,
   /** longueur minimale d'un passage répété (mesures) */
   minBars: 4,
   /** poids des accords dans la ressemblance (le reste : la mélodie) */
   chordW: 0.4,
+  /** une mesure du bloc peut ressembler moins (erreur de transcription), jusqu'à ce plancher */
+  floor: 0.35,
+  /** part des répétitions qui doivent jouer une note pour qu'elle soit gardée */
+  vote: 0.5,
+  /** dernier repérage (pour le banc d'essai) : nombre de mesures, ressemblance max par décalage */
+  last: null as null | { bars: number; classes: number[][]; bestByLag: [number, number][] },
 };
 
 interface ChordLike {
@@ -247,18 +255,29 @@ export function unifyRepeats(
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
   let repeated = 0;
   for (let lag = REP.minBars; lag < nBars; lag++) {
-    let run = 0;
-    for (let i = 0; i + lag <= nBars; i++) {
-      const ok = i + lag < nBars && sim(i, i + lag) >= REP.sim;
-      if (ok) run++;
-      else {
-        if (run >= REP.minBars) {
-          for (let k = i - run; k < i; k++) parent[find(k + lag)] = find(k);
-          repeated += run;
-        }
-        run = 0;
-      }
+    // blocs de REP.minBars mesures qui se ressemblent en moyenne (une mesure peut être mal transcrite)
+    const sims = Array.from({ length: nBars - lag }, (_, i) => sim(i, i + lag));
+    const linked = new Array(nBars - lag).fill(false);
+    for (let i = 0; i + REP.minBars <= sims.length; i++) {
+      const w = sims.slice(i, i + REP.minBars);
+      if (w.reduce((x, y) => x + y, 0) / REP.minBars >= REP.sim) for (let k = 0; k < REP.minBars; k++) if (w[k] >= REP.floor) linked[i + k] = true;
     }
+    linked.forEach((ok, i) => {
+      if (!ok) return;
+      parent[find(i + lag)] = find(i);
+      repeated++;
+    });
+  }
+  // pour le banc d'essai : meilleure ressemblance moyenne sur REP.minBars mesures, par décalage
+  const bestByLag: [number, number][] = [];
+  for (let lag = REP.minBars; lag < nBars; lag++) {
+    let best = 0;
+    for (let i = 0; i + lag + REP.minBars <= nBars; i++) {
+      let m = 0;
+      for (let k = 0; k < REP.minBars; k++) m += sim(i + k, i + lag + k);
+      best = Math.max(best, m / REP.minBars);
+    }
+    bestByLag.push([lag, +best.toFixed(2)]);
   }
   const classes = new Map<number, number[]>();
   for (let b = 0; b < nBars; b++) classes.set(find(b), [...(classes.get(find(b)) ?? []), b]);
@@ -270,7 +289,7 @@ export function unifyRepeats(
     for (let s = 0; s < S; s++) {
       const here = members.map((b) => mel[b][s]).filter((n): n is Note => !!n);
       // au moins la moitié des répétitions jouent une note ici
-      if (here.length * 2 < members.length) {
+      if (here.length < members.length * REP.vote - 1e-9) {
         consensus.push(null);
         continue;
       }
@@ -288,6 +307,7 @@ export function unifyRepeats(
       });
     }
   }
+  REP.last = { bars: nBars, classes: [...classes.values()].filter((m) => m.length > 1), bestByLag };
   if (!replaced.size) return { notes, repeated: 0 };
   const kept = notes.filter((n) => {
     const b = Math.floor((n.time - downbeat + step * 0.2) / bar);

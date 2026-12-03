@@ -42,7 +42,7 @@ async function beats(audio: Float32Array, melUrl: string, progress: (p: number) 
   if (!melRes.ok) throw new Error('Filtres mel introuvables.');
   const { data, frames } = logMel(audio, new Float32Array(await melRes.arrayBuffer()));
   progress(0.2);
-  const session = await ort.InferenceSession.create(await modelP, { executionProviders: ['wasm'] });
+  const session = await ort.InferenceSession.create(await modelP, { executionProviders: ['wasm'], logSeverityLevel: 3 });
   const { chunk, border, mels } = BEATNET;
   const out = new Float32Array(frames);
   const filled = new Uint8Array(frames);
@@ -76,7 +76,7 @@ async function chords(audio: Float32Array, progress: (p: number) => void): Promi
     { sr: CHORDNET.sampleRate, hop: CHORDNET.hop, fmin: 32.70319566257483, bins: CHORDNET.bins, binsPerOctave: 24 },
     (p) => progress(p * 0.7),
   );
-  const session = await ort.InferenceSession.create(await modelP, { executionProviders: ['wasm'] });
+  const session = await ort.InferenceSession.create(await modelP, { executionProviders: ['wasm'], logSeverityLevel: 3 });
   // le modèle prend exactement 16 fenêtres de 108 trames
   const W = CHORDNET.frames;
   const B = CHORDNET.bins;

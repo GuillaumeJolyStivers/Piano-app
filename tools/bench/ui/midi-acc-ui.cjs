@@ -17,7 +17,7 @@ const S = process.argv[2];
   await p.fill('#midi-title', 'Skyfall (pour chanter)');
   await p.click('#midi-go');
   await p.waitForTimeout(400);
-  await p.click('#user-list .song-card');
+  await p.click('#user-list .song-card:not(.create-card)');
   console.log('mains :', await p.$eval('#hands-seg button.on', e => e.textContent));
   await p.click('#locate-skip').catch(() => {});
   await p.click('#start-listen');
