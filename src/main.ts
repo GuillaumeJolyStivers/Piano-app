@@ -11,7 +11,7 @@ import { ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { conversionEnded, conversionStarted, releaseModels } from './models';
 import { Editor } from './editor';
 import { downloadMidi } from './midi-export';
-import { guessKeys, KEY_COUNTS, lowestFor } from './keyboards';
+import { guessKeys, pickDevice, KEY_COUNTS, lowestFor } from './keyboards';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -893,7 +893,7 @@ const kbLowest = new Map<string, number>(
 const kbCalibrated = new Set<string>();
 
 function keyboardInfo(): { id: string; keys: number; name: string; detected: boolean } {
-  const name = input.status.devices[0] ?? '';
+  const name = pickDevice(input.status.devices);
   const guessed = name ? guessKeys(name) : null;
   const keys = settings.keys === 'auto' ? guessed ?? 88 : settings.keys;
   return { id: `${name}|${keys}`, keys, name, detected: guessed !== null };
@@ -902,9 +902,9 @@ function keyboardInfo(): { id: string; keys: number; name: string; detected: boo
 function renderKeysSelect() {
   const sel = $<HTMLSelectElement>('opt-keys');
   const kb = keyboardInfo();
-  const auto = settings.keys === 'auto' ? kb.keys : guessKeys(input.status.devices[0] ?? '') ?? 88;
-  const autoLabel = input.status.devices[0]
-    ? `Automatique (${input.status.devices[0]} · ${auto} touches)`
+  const auto = settings.keys === 'auto' ? kb.keys : guessKeys(kb.name) ?? 88;
+  const autoLabel = kb.name
+    ? `Automatique (${kb.name} · ${auto} touches)`
     : 'Automatique (88 touches)';
   sel.replaceChildren(
     ...[['auto', autoLabel] as [string, string], ...KEY_COUNTS.map((k) => [String(k), `${k} touches`] as [string, string])].map(([v, l]) => {
