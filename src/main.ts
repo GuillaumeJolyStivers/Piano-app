@@ -653,6 +653,7 @@ const editor = new Editor({
   input,
   out: appOut,
   toast,
+  midiSounds: () => settings.midiSounds,
   onSave: (song, play) => {
     const i = userSongs.findIndex((s) => s.id === song.id);
     if (i >= 0) userSongs[i] = song;

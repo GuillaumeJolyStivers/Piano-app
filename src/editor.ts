@@ -8,7 +8,18 @@ import { estimateLevel } from './arrange';
 import type { InputManager } from './input';
 import { frName, isBlack, octave } from './notes';
 import type { AppOutput } from './output';
-import type { Hand, Note, Song } from './types';
+import { loadMuted } from './storage';
+import type { TrackSound } from './synth';
+import type { BackingNote, Hand, Note, Song } from './types';
+
+/** Note d'accompagnement (non modifiable ici), en temps */
+interface BNote {
+  midi: number;
+  start: number;
+  len: number;
+  vel?: number;
+  tr?: number;
+}
 
 interface ENote {
   id: number;
@@ -29,7 +40,7 @@ type Drag =
 const LO = 21;
 const HI = 108;
 const KB_W = 64; // largeur du clavier à gauche
-const RULER_H = 26;
+const RULER_H = 40; // numéros de mesure en haut, accords en dessous
 const COLORS = {
   R: { fill: '#4f9dff', edge: '#2563c9' },
   L: { fill: '#ff9f43', edge: '#c96d12' },
@@ -42,6 +53,8 @@ export interface EditorDeps {
   onSave: (song: Song, play: boolean) => void;
   onClose: () => void;
   toast: (msg: string) => void;
+  /** Les pistes d'accompagnement jouent avec leur instrument d'origine (réglage du jeu) */
+  midiSounds?: () => boolean;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -68,7 +81,13 @@ export class Editor {
   private clipboard: ENote[] = [];
   private dirty = false;
   private source: Song | null = null;
-  private playing: { startBeat: number; t0: number; timers: number[]; end: number } | null = null;
+  /** Lecture : événements triés (en temps), programmés au fur et à mesure */
+  private playing: { startBeat: number; t0: number; timers: number[]; end: number; events: { at: number; fn: () => void }[]; next: number } | null = null;
+  /** Accompagnement et accords du morceau (convertis en temps : ils suivent un changement de tempo) */
+  private backing: BNote[] = [];
+  private chordMarks: { start: number; name: string }[] = [];
+  private withBacking = true;
+  private metronome = false;
   private raf = 0;
   private unsubNote: (() => void) | null = null;
   private lastStep = { at: 0, start: 0 };
@@ -96,6 +115,9 @@ export class Editor {
       len: Math.max(0.05, Math.round((n.dur / spb) * 1000) / 1000),
       hand: n.hand,
     }));
+    this.backing = (song?.backing ?? []).map((b) => ({ midi: b.midi, start: b.time / spb, len: b.dur / spb, vel: b.vel, tr: b.tr }));
+    this.chordMarks = (song?.chords ?? []).map((c) => ({ start: c.time / spb, name: c.name }));
+    $('ed-backing-row').classList.toggle('hidden', !this.backing.length);
     this.selected.clear();
     this.undoStack = [];
     this.redoStack = [];
@@ -318,17 +340,54 @@ export class Editor {
     const spb = 60 / this.bpm;
     const from = this.playhead;
     const todo = this.notes.filter((n) => n.start >= from - 1e-6);
-    if (!todo.length) {
+    const back = this.withBacking ? this.backing.filter((b) => b.start >= from - 1e-6) : [];
+    if (!todo.length && !back.length) {
       this.deps.toast('Aucune note à écouter après la tête de lecture.');
       return;
     }
     this.deps.out.unlock();
-    const timers = todo.map((n) =>
-      window.setTimeout(() => this.deps.out.noteOn(n.midi, n.hand === 'R' ? 90 : 72, n.len * spb * 0.97), (n.start - from) * spb * 1000 + 30),
-    );
-    const end = Math.max(...todo.map((n) => n.start + n.len));
-    this.playing = { startBeat: from, t0: performance.now(), timers, end };
+    const out = this.deps.out;
+    const events: { at: number; fn: () => void }[] = todo.map((n) => ({
+      at: n.start,
+      fn: () => out.noteOn(n.midi, n.hand === 'R' ? 90 : 72, n.len * spb * 0.97),
+    }));
+    // accompagnement : comme dans le jeu (pistes coupées respectées, instruments d'origine si réglé)
+    const muted = new Set(this.source ? loadMuted(this.source.id) : []);
+    for (const b of back) {
+      if (b.tr !== undefined && muted.has(b.tr)) continue;
+      const t = b.tr !== undefined ? this.source?.tracks?.[b.tr] : undefined;
+      const sound: TrackSound | undefined = t && (t.sound === 'drums' || (this.deps.midiSounds?.() ?? true)) ? t.sound : undefined;
+      events.push({ at: b.start, fn: () => out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.len * spb, true, sound) });
+    }
+    const end = Math.max(...todo.map((n) => n.start + n.len), ...back.map((b) => b.start + b.len));
+    // métronome : un clic par temps, plus fort sur le premier temps de la mesure
+    if (this.metronome) {
+      for (let k = Math.ceil(from - 1e-6); k <= end; k++) {
+        const accent = k % this.beatsPerBar === 0;
+        events.push({ at: k, fn: () => out.noteOn(accent ? 76 : 77, accent ? 110 : 75, 0.05, true, 'drums') });
+      }
+    }
+    events.sort((a, b) => a.at - b.at);
+    this.playing = { startBeat: from, t0: performance.now(), timers: [], end, events, next: 0 };
+    this.schedule();
     this.syncUi();
+  }
+
+  /** Programme les événements des 300 prochaines millisecondes (appelé à chaque image) */
+  private schedule() {
+    const p = this.playing;
+    if (!p) return;
+    const spb = 60 / this.bpm;
+    const elapsed = (performance.now() - p.t0) / 1000;
+    while (p.next < p.events.length) {
+      const e = p.events[p.next];
+      const t = (e.at - p.startBeat) * spb + 0.03;
+      if (t > elapsed + 0.3) break;
+      p.timers.push(window.setTimeout(e.fn, Math.max(0, (t - elapsed) * 1000)));
+      p.next++;
+    }
+    // on ne garde pas la trace des minuteries passées
+    if (p.timers.length > 500) p.timers = p.timers.slice(-200);
   }
 
   stop() {
@@ -354,7 +413,17 @@ export class Editor {
       .sort((a, b) => a.time - b.time || a.midi - b.midi);
     // une chanson fournie avec l'app n'est jamais écrasée : on en fait une copie
     const keepId = this.source && this.source.source !== 'builtin';
+    // accompagnement et accords recalés sur le tempo choisi ; le reste du morceau (pistes, instruments…) est gardé
+    const backing: BackingNote[] = this.backing.map((b) => ({
+      midi: b.midi,
+      time: b.start * spb,
+      dur: b.len * spb,
+      ...(b.vel !== undefined ? { vel: b.vel } : {}),
+      ...(b.tr !== undefined ? { tr: b.tr } : {}),
+    }));
+    const chords = this.chordMarks.map((c) => ({ time: c.start * spb, name: c.name }));
     return {
+      ...(this.source ?? {}),
       id: keepId ? this.source!.id : `edit-${Date.now()}`,
       title,
       subtitle: this.source?.source === 'builtin' ? `Ma version de « ${this.source.title} »` : this.source?.subtitle ?? 'Créé dans l’éditeur',
@@ -362,8 +431,8 @@ export class Editor {
       bpm: this.bpm,
       beatsPerBar: this.beatsPerBar,
       notes,
-      ...(this.source?.backing?.length ? { backing: this.source.backing } : {}),
-      ...(this.source?.chords?.length ? { chords: this.source.chords } : {}),
+      backing: backing.length ? backing : undefined,
+      chords: chords.length ? chords : undefined,
       source: keepId ? this.source!.source : 'edit',
       createdAt: this.source?.createdAt ?? Date.now(),
     };
@@ -384,6 +453,8 @@ export class Editor {
     document.querySelectorAll<HTMLButtonElement>('#ed-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.handMode));
     document.querySelectorAll<HTMLButtonElement>('#ed-tool button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.tool));
     $<HTMLInputElement>('ed-step').checked = this.stepInput;
+    $<HTMLInputElement>('ed-backing').checked = this.withBacking;
+    $<HTMLInputElement>('ed-metro').checked = this.metronome;
     $<HTMLSelectElement>('ed-snap').value = String(this.snap);
     $('ed-play').textContent = this.playing ? '■ Arrêter' : '▶ Écouter';
     const n = this.selected.size;
@@ -420,6 +491,8 @@ export class Editor {
     $<HTMLSelectElement>('ed-meter').addEventListener('change', (e) => { this.beatsPerBar = Number((e.target as HTMLSelectElement).value); this.dirty = true; this.syncUi(); });
     $<HTMLInputElement>('ed-title').addEventListener('input', () => { this.dirty = true; this.syncUi(); });
     $('ed-play').addEventListener('click', () => this.togglePlay());
+    $<HTMLInputElement>('ed-backing').addEventListener('change', (e) => { this.withBacking = (e.target as HTMLInputElement).checked; this.syncUi(); });
+    $<HTMLInputElement>('ed-metro').addEventListener('change', (e) => { this.metronome = (e.target as HTMLInputElement).checked; this.syncUi(); });
     $('ed-undo').addEventListener('click', () => this.undo());
     $('ed-redo').addEventListener('click', () => this.redo());
     $('ed-sel-r').addEventListener('click', () => this.setSelectionHand('R'));
@@ -635,6 +708,7 @@ export class Editor {
     this.raf = requestAnimationFrame(this.loop);
     if (this.playing) {
       const spb = 60 / this.bpm;
+      this.schedule();
       this.playhead = this.playing.startBeat + (performance.now() - this.playing.t0) / 1000 / spb;
       this.followPlayhead();
       if (this.playhead > this.playing.end + 0.5) this.stop();
@@ -690,6 +764,19 @@ export class Editor {
       const x0 = this.xOf(this.hover.beat);
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       ctx.fillRect(x0, this.yOf(this.hover.midi) + 1, this.lastLen * this.pxPerBeat, this.rowH - 2);
+    }
+
+    // accompagnement (gris, non modifiable) : pour corriger la mélodie dans son contexte
+    if (this.withBacking && this.backing.length) {
+      ctx.fillStyle = 'rgba(200,206,235,0.16)';
+      for (const b of this.backing) {
+        const x0 = this.xOf(b.start);
+        const w = b.len * this.pxPerBeat;
+        if (x0 + w < KB_W || x0 > W) continue;
+        const y = this.yOf(b.midi);
+        if (y + this.rowH < RULER_H || y > H) continue;
+        ctx.fillRect(Math.max(KB_W, x0), y + 2, Math.max(2, w - 1), this.rowH - 4);
+      }
     }
 
     // notes
@@ -748,11 +835,31 @@ export class Editor {
     for (let bar = Math.floor(this.scrollX / this.beatsPerBar); bar * this.beatsPerBar <= b1; bar++) {
       const x = this.xOf(bar * this.beatsPerBar);
       if (x < KB_W - 1) continue;
-      ctx.fillRect(Math.round(x), RULER_H - 8, 1, 8);
-      ctx.fillText(String(bar + 1), x + 4, RULER_H / 2);
+      ctx.fillRect(Math.round(x), 0, 1, RULER_H);
+      ctx.fillText(String(bar + 1), x + 4, 10);
     }
     ctx.fillStyle = '#9aa1c7';
-    ctx.fillText('Mesure', 8, RULER_H / 2);
+    ctx.fillText('Mesure', 8, 10);
+    // accords du morceau
+    if (this.chordMarks.length) {
+      ctx.fillText('Accord', 8, 29);
+      ctx.font = '700 11px system-ui, sans-serif';
+      for (let i = 0; i < this.chordMarks.length; i++) {
+        const c = this.chordMarks[i];
+        const x = this.xOf(c.start);
+        const xEnd = i + 1 < this.chordMarks.length ? this.xOf(this.chordMarks[i + 1].start) : W;
+        if (xEnd < KB_W || x > W) continue;
+        const x0 = Math.max(KB_W + 2, x + 2);
+        ctx.fillStyle = 'rgba(255,211,77,0.14)';
+        roundRect(ctx, x0, 20, Math.max(4, Math.min(xEnd, W) - x0 - 3), 17, 4);
+        ctx.fill();
+        if (xEnd - x0 > 18) {
+          ctx.fillStyle = '#ffd34d';
+          ctx.fillText(c.name, x0 + 4, 29);
+        }
+      }
+      ctx.font = '600 11px system-ui, sans-serif';
+    }
 
     // tête de lecture
     const px = this.xOf(this.playhead);
