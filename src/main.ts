@@ -109,7 +109,7 @@ function songCard(song: Song, removable: boolean): HTMLElement {
 
   const dl = document.createElement('span');
   dl.className = 'dl' + (removable ? '' : ' alone');
-  dl.title = 'Télécharger (MIDI, MP3 ou WAV)';
+  dl.title = 'Télécharger (MIDI, MP3, Opus ou WAV)';
   dl.textContent = '⬇';
   dl.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -977,10 +977,14 @@ function openExport(song: Song) {
   $<HTMLDialogElement>('export-dialog').showModal();
 }
 
-const exportFormat = () => (document.querySelector<HTMLInputElement>('input[name="efmt"]:checked')?.value ?? 'mid') as 'mid' | 'mp3' | 'wav';
+const exportFormat = () => (document.querySelector<HTMLInputElement>('input[name="efmt"]:checked')?.value ?? 'mid') as 'mid' | 'mp3' | 'opus' | 'wav';
 function syncExportFormat() {
   $('export-audio-options').classList.toggle('hidden', exportFormat() === 'mid');
 }
+// l'Opus n'est proposé que si le navigateur sait l'encoder (Chrome, Edge, Firefox récents)
+void import('./opus').then(async ({ opusSupported }) => {
+  if (await opusSupported()) $('export-opus-row').classList.remove('hidden');
+});
 document.querySelectorAll<HTMLInputElement>('input[name="efmt"]').forEach((r) => r.addEventListener('change', syncExportFormat));
 {
   const sel = $<HTMLSelectElement>('export-sound');
@@ -1013,6 +1017,7 @@ $('export-form').addEventListener('submit', async (e) => {
   try {
     synth.unlock();
     const { renderSong, encodeWav, encodeMp3, fileName, saveBlob } = await import('./audio-export');
+    const opus = fmt === 'opus' ? await import('./opus') : null;
     status('Préparation des sons…');
     const buf = await renderSong(
       song,
@@ -1022,6 +1027,7 @@ $('export-form').addEventListener('submit', async (e) => {
         accompaniment: $<HTMLInputElement>('export-accomp').checked,
         midiSounds: $<HTMLInputElement>('export-midisounds').checked,
         muted: new Set(loadMuted(song.id)),
+        rate: opus?.OPUS_RATE,
       },
       (p) => status(`Enregistrement du morceau… ${Math.round(p * 100)} %`),
     );
@@ -1029,7 +1035,8 @@ $('export-form').addEventListener('submit', async (e) => {
     if (fmt === 'wav') {
       status('Écriture du fichier WAV…');
       blob = encodeWav(buf);
-    } else blob = await encodeMp3(buf, (p) => status(`Encodage MP3… ${Math.round(p * 100)} %`));
+    } else if (opus) blob = await opus.encodeOpus(buf, song.title, (p) => status(`Encodage Opus… ${Math.round(p * 100)} %`));
+    else blob = await encodeMp3(buf, (p) => status(`Encodage MP3… ${Math.round(p * 100)} %`));
     saveBlob(blob, fileName(song.title, fmt));
     status(`Fichier prêt (${(blob.size / 1e6).toFixed(1)} Mo, ${Math.floor(buf.duration / 60)} min ${String(Math.round(buf.duration % 60)).padStart(2, '0')} s).`);
   } catch (err) {

@@ -20,9 +20,11 @@ export interface RenderOptions {
   midiSounds: boolean;
   /** pistes coupées dans le menu des pistes */
   muted: Set<number>;
+  /** fréquence d'échantillonnage (44 100 Hz par défaut ; 48 000 pour l'Opus) */
+  rate?: number;
 }
 
-/** Enregistrement du morceau (stéréo, 44,1 kHz). onProgress : 0..1 */
+/** Enregistrement du morceau (stéréo, 44,1 kHz par défaut). onProgress : 0..1 */
 export async function renderSong(song: Song, live: Synth, o: RenderOptions, onProgress: (p: number) => void): Promise<AudioBuffer> {
   type Ev = { at: number; midi: number; vel: number; dur: number; light: boolean; sound?: import('./synth').TrackSound };
   const events: Ev[] = song.notes.map((n) => ({ at: n.time, midi: n.midi, vel: 80, dur: n.dur, light: false }));
@@ -51,7 +53,8 @@ export async function renderSong(song: Song, live: Synth, o: RenderOptions, onPr
   for (const e of events) if (e.sound && e.sound !== 'drums') needed.add(e.sound);
   for (const id of needed) await live.prepare(id);
 
-  const ctx = new OfflineAudioContext(2, Math.ceil(end * RATE), RATE);
+  const rate = o.rate ?? RATE;
+  const ctx = new OfflineAudioContext(2, Math.ceil(end * rate), rate);
   const s = Synth.offlineFrom(live, ctx, o.sound);
   // les notes sont placées au fur et à mesure (par tranches d'une seconde) : placées toutes d'avance,
   // des milliers de voix seraient calculées pendant tout l'enregistrement et il n'en finirait plus
