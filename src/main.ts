@@ -918,7 +918,12 @@ function renderKeysSelect() {
 
 function syncControls() {
   const hands = new Set(current?.notes.map((n) => n.hand) ?? []);
-  document.querySelectorAll<HTMLButtonElement>('#hands-seg button').forEach((b) => {
+  // barre des réglages repliable : on la masque une fois réglé, pour mieux voir les notes
+$('controls-toggle').addEventListener('click', (e) => {
+  (e.currentTarget as HTMLElement).blur(); // la barre d'espace reste pour la pause, pas pour ce bouton
+  updateSettings({ controls: !settings.controls });
+});
+document.querySelectorAll<HTMLButtonElement>('#hands-seg button').forEach((b) => {
     const h = b.dataset.hands;
     b.classList.toggle('on', h === settings.hands);
     b.disabled = h === 'both' ? hands.size < 2 : !hands.has(h as 'L' | 'R');
@@ -931,6 +936,10 @@ function syncControls() {
   $<HTMLInputElement>('opt-pianoout').checked = settings.pianoOut;
   $<HTMLInputElement>('opt-fingers').checked = settings.fingers;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
+  $('game-controls').classList.toggle('hidden', !settings.controls);
+  const ct = $('controls-toggle');
+  ct.textContent = settings.controls ? '⚙️ Réglages ▴' : '⚙️ Réglages ▾';
+  ct.setAttribute('aria-expanded', String(settings.controls));
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
   renderKeysSelect();
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);

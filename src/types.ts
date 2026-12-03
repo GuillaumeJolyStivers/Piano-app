@@ -64,6 +64,7 @@ export interface Settings {
   fingers: boolean; // afficher les doigtés conseillés
   keys: 'auto' | number; // nombre de touches du clavier MIDI (auto : d'après son nom)
   midiSounds: boolean; // chaque piste d'accompagnement d'un MIDI joue avec son instrument (sinon : le son choisi)
+  controls: boolean; // barre des réglages du jeu affichée (masquable pour mieux voir)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -80,4 +81,5 @@ export const DEFAULT_SETTINGS: Settings = {
   fingers: true,
   midiSounds: true,
   keys: 'auto',
+  controls: true,
 };

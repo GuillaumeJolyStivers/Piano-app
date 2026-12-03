@@ -64,6 +64,7 @@
       <header class="game-bar">
         <button id="back" class="btn small">← Retour</button>
         <button id="edit-current" class="btn small">✏️ Modifier</button>
+        <button id="controls-toggle" class="btn small" aria-controls="game-controls" aria-expanded="true" title="Afficher ou masquer la barre des réglages">⚙️ Réglages ▴</button>
         <div class="title-wrap">
           <div id="game-title" class="game-title"></div>
           <div class="progress"><div id="progress-fill"></div></div>
@@ -75,7 +76,7 @@
         </div>
       </header>
 
-      <div class="controls">
+      <div class="controls" id="game-controls">
         <div class="seg" id="hands-seg" role="group" aria-label="Mains">
           <button data-hands="L">Main gauche</button>
           <button data-hands="both">Deux mains</button>
