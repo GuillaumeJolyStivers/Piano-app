@@ -39,8 +39,18 @@ rythmes hors croches, syncopes, touches noires.
 
 Réglages à essayer sans toucher au code (variables d'environnement, `clé=valeur;clé=valeur`) :
 `ASET` (arrangeur), `RSET` (passages répétés), `CNSET` (accords ChordNet), `CHSET` (ancien détecteur d'accords), `BEATSET`,
-`TSET` (tempo), `BSET` (basse), `VSET` (découpage de la voix). Désactiver un modèle : `NOBT=1`,
-`NOCN=1`, `NOVOICE=1`.
+`TSET` (tempo), `BSET` (basse), `VSET` (découpage de la voix), `CLSET` (nettoyage des notes brutes),
+`MSET` (choix de la mélodie). Désactiver un modèle : `NOBT=1`, `NOCN=1`, `NOVOICE=1`.
+
+Diagnostics : `MELDBG=1` (pertes de mélodie à chaque étape du nettoyage, causes des notes manquées),
+`PITCHDBG=1`, `MISSDBG=1` (avec `PLAY=1`), `INSTDBG=1` (mode M). Mode `M` : transcription par
+MuScriptor au lieu de Basic Pitch (`data-prep/muscriptor.py`, `MSC=small|medium`).
+
+Balayer plusieurs réglages (banc déjà construit par `npm run -s bench:build`) :
+
+```bash
+node tools/bench/conversion/sweep.mjs tea:A,sky:B,ymca:B '' 'MSET=top=0.3' 'MSET=ampW=0.6;top=0.5'
+```
 
 ## Préparer les données d'un morceau
 

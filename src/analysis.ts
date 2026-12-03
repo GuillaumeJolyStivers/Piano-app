@@ -727,7 +727,7 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
  * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
  * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
  */
-export const MEL = { ampW: 1, regW: 0.3, durW: 0.2, top: 0, thrMix: 0.38, thrStem: 0.28 };
+export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28 };
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
 export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
