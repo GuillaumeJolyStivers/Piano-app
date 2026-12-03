@@ -507,7 +507,10 @@ async function refreshArrangement() {
     summary.append(d);
   };
   tile('Tonalité', easyKey && shift ? keyName(a.key, shift) : keyName(a.key));
-  tile('Tempo', `${a.bpm} BPM`);
+  // mesures composées (6/8, 9/8) : le tempo annoncé est celui de la pulsation (3 croches)
+  const compound = a.beatsPerBar === 6 || a.beatsPerBar === 9 || a.beatsPerBar === 12;
+  tile('Tempo', compound ? `${Math.round(a.bpm / 3)} BPM` : `${a.bpm} BPM`);
+  tile('Mesure', compound ? `${a.beatsPerBar}/8` : `${a.beatsPerBar}/4`);
   tile('Durée', fmtTime(a.duration));
   tile('Accords', seq.slice(0, 16).join(' · ') + (seq.length > 16 ? ' …' : ''), 'chords');
   if (analysisResult.stems) {

@@ -20,7 +20,7 @@ const TIGHTNESS = 1000;
 const REFINE_SIGMA = 0.05;
 /** Bonus d'un tempo selon la force de sa périodicité réelle (autocorrélation), face aux multiples
  * dérivés (×3/2, ×2/3…) qui collent parfois aussi bien à la grille sans être le vrai tempo */
-export const TEMPO = { acfW: 0.08, ternary: true, fluxBonus: 0.15, trace: null as null | Record<string, number>[] };
+export const TEMPO = { acfW: 0.08, ternary: true, fluxBonus: 0.3, trace: null as null | Record<string, number>[] };
 /** Poids des attaques du signal audio (batterie comprise) face aux débuts de notes détectées.
  * Désactivé (0) pour l'instant : les essais sur 4 morceaux ne montrent pas de gain net. */
 /** fluxW : poids de la courbe « temps probables » (réseau Beat This!) face aux attaques des notes */
