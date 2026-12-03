@@ -38,7 +38,7 @@ mélodie (part du temps où la main droite joue la bonne note ; débuts de notes
 rythmes hors croches, syncopes, touches noires.
 
 Réglages à essayer sans toucher au code (variables d'environnement, `clé=valeur;clé=valeur`) :
-`ASET` (arrangeur), `CNSET` (accords ChordNet), `CHSET` (ancien détecteur d'accords), `BEATSET`,
+`ASET` (arrangeur), `RSET` (passages répétés), `CNSET` (accords ChordNet), `CHSET` (ancien détecteur d'accords), `BEATSET`,
 `TSET` (tempo), `BSET` (basse), `VSET` (découpage de la voix). Désactiver un modèle : `NOBT=1`,
 `NOCN=1`, `NOVOICE=1`.
 

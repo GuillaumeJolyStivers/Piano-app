@@ -12,6 +12,7 @@ for (const kv of (process.env.TSET ?? '').split(';').filter(Boolean)) { const [k
 for (const kv of (process.env.BSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BASS[k] = JSON.parse(v); }
 for (const kv of (process.env.CNSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CN[k] = JSON.parse(v); }
 for (const kv of (process.env.VSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.VOICE[k] = JSON.parse(v); }
+for (const kv of (process.env.RSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.REP[k] = JSON.parse(v); }
 for (const kv of (process.env.ASET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.ARR[k] = JSON.parse(v); }
 for (const kv of (process.env.BEATSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BEAT[k] = JSON.parse(v); }
 // courbe des attaques audio, calculée comme dans l'app (mono 22 050 Hz)

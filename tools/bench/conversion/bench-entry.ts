@@ -9,4 +9,5 @@ export { voiceNotes } from '../../../src/voice';
 export { VOX } from '../../../src/analysis';
 export { handStats, playabilityText } from '../../../src/playability';
 export { VOICE } from '../../../src/voice';
-export { ARR } from '../../../src/arranger';
+
+export { ARR, REP } from '../../../src/arranger';

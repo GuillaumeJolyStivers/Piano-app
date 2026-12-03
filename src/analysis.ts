@@ -12,6 +12,7 @@
  */
 import { chordsFromLogits } from './chord-net';
 import { noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch/esm/toMidi.js';
+import { nearestBass, placeOctaves, simplifyRhythm, unifyRepeats } from './arranger';
 import type { Difficulty, RawNote } from './arrange';
 import { averageBpm, estimateTempo, makeWarp, trackBeats } from './tempo';
 import type { Hand, Note } from './types';
@@ -657,22 +658,23 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc, !!a.trusted && !!a.melodySrc);
   // quand le chant se tait, on reprend la mélodie des instruments (pas pour un MIDI : l'accompagnement joue)
   if (a.melodySrc && !a.trusted) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false), a, bar);
-  if (difficulty === 'easy') {
-    const kept: RawNote[] = [];
-    for (const n of mel) {
-      const p = kept[kept.length - 1];
-      if (p && n.time - p.time < beat / 2 - 1e-3) continue;
-      kept.push(n);
-    }
-    mel = kept;
-  }
-  const right: Note[] = mel.map((n) => ({ midi: n.midi + shift, time: n.time, dur: n.dur, hand: 'R' as Hand }));
+  // rythme simplifié (anticipations ramenées sur le temps ; en facile, une note par temps)
+  let right: Note[] = simplifyRhythm(
+    mel.map((n) => ({ midi: n.midi + shift, time: n.time, dur: n.dur, hand: 'R' as Hand })),
+    beat,
+    a.offset,
+    difficulty,
+  );
+  // passages répétés (refrains…) : même mélodie à chaque fois, erreurs isolées corrigées
+  // (inutile pour un MIDI, dont les notes sont exactes)
+  if (!a.trusted) right = unifyRepeats(right, a.chords, a.downbeat, beat, a.duration, div).notes;
   if (right.length) {
+    // registre du morceau, puis octave de chaque note pour que la main bouge peu
     const sorted = right.map((n) => n.midi).sort((x, y) => x - y);
     const med = sorted[Math.floor(sorted.length / 2)];
     const oct = Math.round((67 - med) / 12) * 12;
-    const [lo, hi] = difficulty === 'easy' ? [57, 81] : [55, 86];
-    for (const n of right) n.midi = fold(n.midi + oct, lo, hi);
+    for (const n of right) n.midi += oct;
+    placeOctaves(right, beat, difficulty);
   }
   legato(right, beat * 4);
   fillGaps(right, beat);
@@ -680,8 +682,12 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
 
   // --- main gauche : basse (piste de basse séparée) ou fondamentale des accords
   const left: Note[] = [];
-  const lhLo = 41; // Fa1
-  const lhHi = 55; // Sol2
+  // dernière note de basse jouée (la plus grave du dernier instant) : la suivante se prend tout près
+  const lastBass = (): number | null => {
+    let b: Note | null = null;
+    for (const n of left) if (!b || n.time > b.time + 1e-3 || (Math.abs(n.time - b.time) < 1e-3 && n.midi < b.midi)) b = n;
+    return b ? b.midi : null;
+  };
   if (a.bassSrc && a.bassSrc.length) {
     // Pour chaque créneau : la note de basse qui sonne à ce moment (même commencée avant) ou qui
     // démarre dans la première moitié du créneau ; à défaut, la fondamentale de l'accord.
@@ -707,7 +713,7 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
         if (c) midi = c.root + 36;
       }
       if (midi === null) continue;
-      midi = fold(midi + shift, lhLo, lhHi);
+      midi = nearestBass(midi + shift, lastBass());
       const prev = left[left.length - 1];
       // même note que le créneau précédent : on la tient au lieu de la rejouer (plus simple à jouer)
       if (prev && prev.midi === midi && Math.abs(prev.time + prev.dur - t) < 0.05 && prev.dur < bar - 0.01) prev.dur += bassStep;
@@ -729,7 +735,8 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
       }
       let pc = c.root;
       for (const p of tones) if (e[p] > e[pc]) pc = p;
-      return fold(pc + 36 + shift, lhLo, lhHi);
+      // octave la plus proche de la note de basse précédente
+      return nearestBass(pc + shift, lastBass());
     };
     const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
     for (let t = a.downbeat; t < a.duration - 0.05; t += bar) {
