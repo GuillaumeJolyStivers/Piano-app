@@ -57,7 +57,7 @@ export interface Settings {
   labels: boolean;
   mySound: boolean; // l'app joue aussi le son des touches (utile sans piano)
   accompaniment: boolean; // l'app joue la main qui n'est pas travaillée
-  keyboard: 'fit' | 'full'; // clavier ajusté au morceau, ou les 88 touches
+  keyboard: 'fit' | 'full'; // zone ajustée au morceau, ou toutes les touches du clavier de l'élève
   locate: boolean; // repérage des touches extrêmes avant de jouer
   sound: SoundId; // sonorité de l'app (accompagnement et « Son de l'app »)
   pianoOut: boolean; // l'accompagnement et le mode écoute sont joués par le piano (MIDI)

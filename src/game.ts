@@ -279,20 +279,19 @@ export class Game {
     this.emitHud();
   }
 
+  /** Touches du clavier de l'élève : celles d'un petit clavier, sinon les 88 touches */
+  private kbRange(): [number, number] {
+    return this.kb ? [this.kb.lo, this.kb.lo + this.kb.keys - 1] : [21, 108];
+  }
+
   private computeRange() {
-    if (this.kb) {
-      // petit clavier : on montre exactement ses touches
-      this.lo = this.kb.lo;
-      this.hi = this.kb.lo + this.kb.keys - 1;
-      this.whiteKeys = [];
-      for (let m = this.lo; m <= this.hi; m++) if (!isBlack(m)) this.whiteKeys.push(m);
-      return;
-    }
+    const [kLo, kHi] = this.kbRange();
+    // « clavier complet » : toutes les touches du clavier de l'élève, quelle que soit sa taille
     if (this.settings.keyboard === 'full') {
-      this.lo = 21;
-      this.hi = 108;
+      this.lo = kLo;
+      this.hi = kHi;
       this.whiteKeys = [];
-      for (let m = 21; m <= 108; m++) if (!isBlack(m)) this.whiteKeys.push(m);
+      for (let m = kLo; m <= kHi; m++) if (!isBlack(m)) this.whiteKeys.push(m);
       return;
     }
     let lo = 127;
@@ -306,11 +305,12 @@ export class Game {
     hi += 2;
     // au moins 2 octaves et demie, centrées
     while (hi - lo < 30) { lo--; hi++; }
-    lo = Math.max(21, lo);
-    hi = Math.min(108, hi);
+    lo = Math.max(kLo, lo);
+    hi = Math.min(kHi, hi);
     // on commence sur un Do ou un Fa pour un clavier lisible
-    while (lo > 21 && lo % 12 !== 0 && lo % 12 !== 5) lo--;
-    while (isBlack(hi)) hi++;
+    while (lo > kLo && lo % 12 !== 0 && lo % 12 !== 5) lo--;
+    while (isBlack(hi) && hi < kHi) hi++;
+    while (isBlack(lo) && lo > kLo) lo--;
     this.lo = lo;
     this.hi = hi;
     this.whiteKeys = [];
@@ -833,14 +833,17 @@ export class Game {
     ctx.fillText(label, tx, y - 46);
   }
 
-  /** Mini-carte des 88 touches : montre où se trouve la zone affichée sur le vrai piano. */
+  /** Mini-carte du clavier de l'élève : montre où se trouve la zone affichée sur ses touches. */
   private drawMiniMap(ctx: CanvasRenderingContext2D, W: number, target?: number) {
+    const [kLo, kHi] = this.kbRange();
+    // tout le clavier est déjà affiché : la carte n'apprendrait rien
+    if (this.lo <= kLo && this.hi >= kHi) return;
     const mapW = Math.min(420, W - 24);
     const x0 = 12;
     const y0 = 10;
     const h = 30;
     const whites: number[] = [];
-    for (let m = 21; m <= 108; m++) if (!isBlack(m)) whites.push(m);
+    for (let m = kLo; m <= kHi; m++) if (!isBlack(m)) whites.push(m);
     const ww = mapW / whites.length;
     const xOf = (m: number) => {
       if (!isBlack(m)) return { x: x0 + whites.indexOf(m) * ww, w: ww };
@@ -855,8 +858,8 @@ export class Game {
       ctx.fillStyle = this.pressed.has(m) ? '#5ee39a' : m === target ? '#ffd34d' : inView ? '#f4f5fb' : '#6b7192';
       ctx.fillRect(k.x + 0.5, y0, Math.max(1, k.w - 1), h);
     }
-    for (let m = 21; m <= 108; m++) {
-      if (!isBlack(m)) continue;
+    for (let m = kLo; m <= kHi; m++) {
+      if (!isBlack(m) || m - 1 < kLo) continue;
       const k = xOf(m);
       ctx.fillStyle = this.pressed.has(m) ? '#5ee39a' : m === target ? '#ffd34d' : '#1b1e2e';
       ctx.fillRect(k.x, y0, k.w, h * 0.6);
@@ -877,7 +880,7 @@ export class Game {
     ctx.font = '500 11px system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(this.kb ? `Ton clavier (${this.kb.keys} touches) · cadre bleu = sa place sur un piano de 88 touches` : 'Ton piano (88 touches) · cadre bleu = zone affichée', x0, y0 + h + 3);
+    ctx.fillText(`${this.kb ? `Ton clavier (${this.kb.keys} touches)` : 'Ton piano (88 touches)'} · cadre bleu = zone affichée`, x0, y0 + h + 3);
   }
 }
 

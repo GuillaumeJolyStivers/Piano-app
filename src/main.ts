@@ -64,7 +64,6 @@ input.onStatus((s) => {
 // clavier branché ou débranché : la liste « Clavier » indique le modèle reconnu
 input.onStatus(() => queueMicrotask(() => {
   renderKeysSelect();
-  $<HTMLInputElement>('opt-full').disabled = keyboardInfo().keys < 88;
 }));
 void input.init();
 
@@ -934,7 +933,6 @@ function syncControls() {
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
   renderKeysSelect();
-  $<HTMLInputElement>('opt-full').disabled = keyboardInfo().keys < 88;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
   $('speed-val').textContent = `${Math.round(settings.speed * 100)}%`;
 }
