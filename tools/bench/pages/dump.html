@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><input type="file" id="f"><script type="module">
+import { transcribe } from '/src/transcribe.ts';
+document.getElementById('f').addEventListener('change', async (e) => {
+  const ctx = new AudioContext();
+  const dec = await ctx.decodeAudioData(await e.target.files[0].arrayBuffer());
+  const off = new OfflineAudioContext(1, Math.ceil(dec.duration * 22050), 22050);
+  const src = off.createBufferSource(); src.buffer = dec; src.connect(off.destination); src.start();
+  const r = await transcribe((await off.startRendering()).getChannelData(0), () => {});
+  const round = (a) => a.map((row) => row.map((v) => Math.round(v * 1000) / 1000));
+  window.__dump = JSON.stringify({ frames: round(r.frames), onsets: round(r.onsets) });
+});
+</script>

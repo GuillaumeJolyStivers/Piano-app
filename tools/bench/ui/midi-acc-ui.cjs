@@ -1,0 +1,28 @@
+const { chromium } = require('playwright');
+const S = process.argv[2];
+(async () => {
+  const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+  const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
+  await p.goto('http://localhost:4174/');
+  await p.evaluate(() => localStorage.clear()); await p.reload();
+  await p.setInputFiles('#midi-file', S + '/sky/skyfall.mid');
+  await p.waitForSelector('#midi-dialog[open]');
+  await p.click('#midi-kind button[data-kind="accomp"]');
+  await p.waitForTimeout(300);
+  console.log('ballade :', await p.textContent('#midi-info'));
+  await p.selectOption('#midi-accomp-style', 'arpLH'); await p.waitForTimeout(200);
+  console.log('arpège MG :', await p.textContent('#midi-info'));
+  await p.selectOption('#midi-accomp-style', 'ballad');
+  await p.uncheck('#midi-easykey'); await p.waitForTimeout(200);
+  await p.fill('#midi-title', 'Skyfall (pour chanter)');
+  await p.click('#midi-go');
+  await p.waitForTimeout(400);
+  await p.click('#user-list .song-card');
+  console.log('mains :', await p.$eval('#hands-seg button.on', e => e.textContent));
+  await p.click('#locate-skip').catch(() => {});
+  await p.click('#start-listen');
+  await p.waitForTimeout(16000);
+  await p.screenshot({ path: S + '/midi-acc-game.png' });
+  console.log('errors', errs);
+  await b.close();
+})();

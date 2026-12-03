@@ -1,0 +1,213 @@
+// Banc d'essai de la conversion audio → morceau, sur plusieurs paires MP3 + MIDI d'origine.
+// Le MIDI est recalé sur l'audio par morceaux (tempo d'un vrai batteur qui varie), puis on mesure :
+// tempo, temps (battue), premiers temps de mesure, accords, mélodie et basse quand le MIDI les a.
+import fs from 'fs';
+import { createRequire } from 'module';
+import { align, onsetF1, timeAgreement } from './truth.mjs';
+import { readUltrastar, readVoiceTrack, alignUltrastar } from './ultrastar.mjs';
+const { Midi } = createRequire(new URL('../../../package.json', import.meta.url))('@tonejs/midi');
+const M = await import(process.argv[2]);
+for (const kv of (process.env.CHSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CH[k] = JSON.parse(v); }
+for (const kv of (process.env.TSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.TEMPO[k] = JSON.parse(v); }
+for (const kv of (process.env.BSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BASS[k] = JSON.parse(v); }
+for (const kv of (process.env.CNSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CN[k] = JSON.parse(v); }
+for (const kv of (process.env.VSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.VOICE[k] = JSON.parse(v); }
+for (const kv of (process.env.ASET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.ARR[k] = JSON.parse(v); }
+for (const kv of (process.env.BEATSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BEAT[k] = JSON.parse(v); }
+// courbe des attaques audio, calculée comme dans l'app (mono 22 050 Hz)
+function fluxOf(dir, name) {
+  if (!process.env.NOBT) {
+    // probabilité de temps du réseau Beat This (50 trames/s) → courbe à 10 ms
+    const bt = JSON.parse(fs.readFileSync(`${dir}/audio/${name}.beatthis.json`));
+    const x = new Float32Array(bt.beatLogits.length * 2);
+    bt.beatLogits.forEach((l, i) => { const p = 1 / (1 + Math.exp(-l)); x[2 * i] = p; x[2 * i + 1] = p; });
+    return x;
+  }
+  if (process.env.NOFLUX || !M.onsetEnvelope) return undefined;
+  const cache = `${dir}/audio/${name}.flux.f32`;
+  const b = fs.readFileSync(`${dir}/audio/${name}.wav`);
+  // WAV 16 bits stéréo 44,1 kHz → mono 22 050 Hz (moyenne de 2 échantillons)
+  const data = b.subarray(b.indexOf('data') + 8); const n = Math.floor(data.length / 8);
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) s += data.readInt16LE(i * 8 + k * 2); x[i] = s / 4 / 32768; }
+  return M.onsetEnvelope(x, 22050);
+}
+const dir = process.argv[3];
+const only = process.argv[4] ? process.argv[4].split(',') : null;
+const modes = (process.argv[5] ?? 'A,B').split(',');
+const SONGS = [
+  { id: 'tea', midi: 'th06/th06_06.mid', audio: 'tea150', end: 149, melody: [17], bass: [16] },
+  { id: 'sky', midi: 'sky/skyfall.mid', audio: 'skyfall90', end: 89, melody: [], bass: [1], ustar: 'skyfall' },
+  { id: 'ymca', midi: 'ymca/ymca.mid', audio: 'ymca150', end: 149, melody: [], bass: [12], transpose: 1, ustar: 'ymca' },
+  { id: 'funky', midi: 'funky/funky.mid', audio: 'funky150', end: 149, melody: [], bass: [2] },
+];
+const FR = ['Do','Do#','Ré','Mib','Mi','Fa','Fa#','Sol','Lab','La','Sib','Si'];
+const pct = (x) => (x * 100).toFixed(0).padStart(3) + '%';
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+
+function fMeasure(ref, est, tol = 0.07) {
+  const used = new Set(); let hit = 0;
+  for (const r of ref) { let bj = -1, bd = tol; est.forEach((e, j) => { const d = Math.abs(e - r); if (d <= bd && !used.has(j)) { bd = d; bj = j; } }); if (bj >= 0) { used.add(bj); hit++; } }
+  const p = est.length ? hit / est.length : 0, r = ref.length ? hit / ref.length : 0;
+  return p + r ? 2 * p * r / (p + r) : 0;
+}
+
+const results = [];
+for (const S of SONGS) {
+  if (only && !only.includes(S.id)) continue;
+  const midi = new Midi(fs.readFileSync(`${dir}/${S.midi}`));
+  const tracks = midi.tracks.map((t, i) => ({ t, i })).filter(({ t }) => t.notes.length && !t.instrument.percussion);
+  const tp = S.transpose ?? 0;
+  const pick0 = (ids) => tracks.filter(({ i }) => ids.includes(i)).flatMap(({ t }) => t.notes.filter((n) => n.velocity > 0.05).map((n) => ({ midi: n.midi + tp, time: n.time, dur: n.duration })));
+  const all0 = tracks.filter(({ t }) => t.notes.length > 10).flatMap(({ t }) => t.notes.filter((n) => n.velocity > 0.05).map((n) => ({ midi: n.midi + tp, time: n.time, dur: n.duration })));
+  const line = (ns, top) => { ns.sort((a, b) => a.time - b.time); const out = []; for (const n of ns) { const p = out.at(-1); if (p && Math.abs(p.time - n.time) < 0.02) { if (top ? n.midi > p.midi : n.midi < p.midi) out[out.length - 1] = n; } else out.push(n); } return out; };
+  const ppq = midi.header.ppq;
+  const lastTick = Math.max(...midi.tracks.flatMap((t) => t.notes.map((n) => n.ticks)));
+  const mBeats0 = []; for (let k = 0; k * ppq <= lastTick; k++) mBeats0.push(midi.header.ticksToSeconds(k * ppq));
+  const ts = midi.header.timeSignatures[0]?.timeSignature?.[0] ?? 4;
+  // position du 1er temps : d'après la batterie (grosse caisse, cymbale) et la basse, pas les barres
+  // de mesure du fichier (certains commencent par une mesure incomplète)
+  const w = new Array(ts).fill(0);
+  for (const t of midi.tracks) for (const n of t.notes) {
+    const b = n.ticks / ppq; if (Math.abs(b - Math.round(b)) > 0.15) continue; const p = Math.round(b) % ts;
+    if (t.instrument.percussion) w[p] += n.midi <= 36 ? 1 : n.midi === 49 || n.midi === 57 ? 3 : 0;
+    else if (n.midi < 52) w[p] += 1;
+  }
+  const phase = w.indexOf(Math.max(...w));
+  for (const mode of modes) {
+    let raw, stems = {};
+    if (mode === 'B') { if (!fs.existsSync(`${dir}/audio/${S.audio}.sep.json`)) continue; const sep = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.sep.json`)); raw = M.notesFromModel(sep.frames, sep.onsets, 0.5); stems = M.stemNotes(sep, 0.5);
+      const vt = `${dir}/audio/${S.audio}.voicetrack.f32`;
+      if (!process.env.NOVOICE && fs.existsSync(vt)) { const b = fs.readFileSync(vt); const a = new Float32Array(b.buffer, b.byteOffset, b.length / 4); const n = a.length / 3; stems.voice = M.voiceNotes({ pitch: a.slice(0, n), confidence: a.slice(n, 2 * n), loudness: a.slice(2 * n) }); } }
+    else { if (!fs.existsSync(`${dir}/audio/${S.audio}.bp.json`)) continue; const bp = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.bp.json`)); raw = M.notesFromModel(bp.frames, bp.onsets, 0.5); }
+    // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s
+    // écart de vitesse possible entre le MIDI et l'enregistrement : on cherche aussi l'échelle
+    let scale = 1, g = 0, bestM = -1;
+    for (const k of [1, 0.96, 0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.04, 1.05]) {
+      const r = align(all0.map((n) => ({ ...n, time: n.time * k })), raw.filter((n) => n.time < 70), -40, 40);
+      if (r.matched > bestM * 1.05) { bestM = r.matched; scale = k; g = r.offset; }
+    }
+    const scl = (ns) => ns.map((n) => ({ ...n, time: n.time * scale, dur: n.dur * scale }));
+    const all = scl(all0), mBeats = mBeats0.map((t) => t * scale);
+    const pick = (ids) => scl(pick0(ids));
+    const pts = [];
+    for (let c = 10; c < S.end - 5; c += 5) {
+      const r = raw.filter((n) => n.time >= c - 10 && n.time < c + 10);
+      const tn = all.filter((n) => n.time + g >= c - 12 && n.time + g < c + 12);
+      if (r.length < 20 || tn.length < 20) continue;
+      const { offset, matched } = align(tn, r, g - 1.5, g + 1.5);
+      if (matched >= 10) pts.push([c - offset, offset]);
+    }
+    const smooth = pts.map((p, i) => [p[0], median(pts.slice(Math.max(0, i - 2), i + 3).map((q) => q[1]))]);
+    const off = (tm) => { if (!smooth.length) return g; if (tm <= smooth[0][0]) return smooth[0][1]; for (let i = 1; i < smooth.length; i++) if (tm <= smooth[i][0]) { const [x0, y0] = smooth[i - 1], [x1, y1] = smooth[i]; return y0 + (y1 - y0) * (tm - x0) / (x1 - x0); } return smooth.at(-1)[1]; };
+    const W = (t) => t + off(t);
+    const warpN = (ns) => ns.map((n) => { const t = W(n.time); return { ...n, time: t, dur: Math.max(0.02, W(n.time + n.dur) - t) }; }).filter((n) => n.time > 0.5 && n.time < S.end);
+    const allA = warpN(all), bassA = warpN(line(pick(S.bass), false));
+    let melA = warpN(line(pick(S.melody), true));
+    // mélodie chantée de référence : fichier UltraStar recalé sur la voix de l'enregistrement
+    if (S.ustar && fs.existsSync(`${dir}/ultrastar/${S.ustar}.txt`)) {
+      S._us ??= alignUltrastar(readUltrastar(`${dir}/ultrastar/${S.ustar}.txt`).filter((n) => n.time < S.end + 25), readVoiceTrack(`${dir}/audio/${S.audio}.voicetrack.f32`), 20);
+      melA = S._us.notes.filter((n) => n.time > 0.5 && n.time < S.end);
+    }
+    const refBeats = mBeats.map(W).filter((t) => t > 1 && t < S.end - 1);
+    const refBars = mBeats.filter((_, k) => k % ts === phase).map(W).filter((t) => t > 1 && t < S.end - 1);
+    const offs = smooth.map((p) => p[1]);
+    // analyse
+    let chordLogits;
+    if (!process.env.NOCN) {
+      const f = `${dir}/audio/${S.audio}${process.env.CHORDNET === 'stems' && mode === 'B' && fs.existsSync(`${dir}/audio/${S.audio}.bass+other.chordnet.f32`) ? '.bass+other' : ''}.chordnet.f32`;
+      const b = fs.readFileSync(f); chordLogits = new Float32Array(b.buffer, b.byteOffset, b.length / 4);
+    }
+    const a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits });
+    const beat = 60 / a.bpm;
+    const toA = a.toAudio ?? ((t) => t);
+    const estBeats = [], estBars = [];
+    for (let k = -200; k < 2000; k++) { const tm = a.offset + k * beat; const t = toA(tm); if (t > 1 && t < S.end - 1) estBeats.push(t); }
+    for (let k = -100; k < 600; k++) { const t = toA(a.downbeat + k * 4 * beat); if (t > 1 && t < S.end - 1) estBars.push(t); }
+    if (process.env.KDBG) {
+      // grosse caisse de l'enregistrement : énergie des attaques graves aux temps de référence et aux temps détectés
+      M.BEAT.lowW = 1; const save = M.BEAT.fluxW;
+      const b = fs.readFileSync(`${dir}/audio/${S.audio}.wav`); const data = b.subarray(b.indexOf('data') + 8); const n = Math.floor(data.length / 8);
+      const x = new Float32Array(n); for (let i = 0; i < n; i++) { let s2 = 0; for (let k = 0; k < 4; k++) s2 += data.readInt16LE(i * 8 + k * 2); x[i] = s2 / 4 / 32768; }
+      // passe-bas simple (moyenne glissante de 40 échantillons ≈ 550 Hz) puis flux
+      const y = new Float32Array(n); let acc = 0; for (let i = 0; i < n; i++) { acc += x[i] - (i >= 40 ? x[i - 40] : 0); y[i] = acc / 40; }
+      const fl = M.onsetEnvelope(y, 22050);
+      const at = (ts) => ts.reduce((s2, t) => s2 + Math.max(...[-2, -1, 0, 1, 2].map((d) => fl[Math.round(t / 0.01) + d] ?? 0)), 0) / Math.max(1, ts.length);
+      const out = [];
+      for (let x0 = 0; x0 < S.end; x0 += 10) out.push(`${x0}s réf ${at(refBeats.filter((t) => t >= x0 && t < x0 + 10)).toFixed(2)} / app ${at(estBeats.filter((t) => t >= x0 && t < x0 + 10)).toFixed(2)}`);
+      console.log(out.join(' | '));
+      M.BEAT.fluxW = save;
+    }
+    if (process.env.BDBG) {
+      const out = [];
+      for (let x = 0; x < S.end; x += 10) {
+        const rb2 = refBeats.filter((t) => t >= x && t < x + 10), eb = estBeats.filter((t) => t >= x && t < x + 10);
+        // écart de phase moyen (en fraction de temps) des temps détectés par rapport aux temps de référence
+        const per = 60 / a.bpm; const ph = eb.map((t) => { let d = 1e9; for (const r of rb2) if (Math.abs(t - r) < Math.abs(d)) d = t - r; return d / per; }).filter((d) => Math.abs(d) < 0.6);
+        out.push(`${x}s:${pct(fMeasure(rb2, eb))} φ${ph.length ? (ph.reduce((s2, v) => s2 + v, 0) / ph.length).toFixed(2) : '-'}`);
+      }
+      console.log(out.join('  '));
+    }
+    const midiBpm = 60 / median(mBeats.slice(1).map((t, i) => t - mBeats[i]));
+    const beatF = fMeasure(refBeats, estBeats), barF = fMeasure(refBars, estBars);
+    const btf = `${dir}/audio/${S.audio}.beatthis.json`;
+    if (process.env.BT && fs.existsSync(btf)) { const bt = JSON.parse(fs.readFileSync(btf)); const inR = (ts) => ts.filter((t) => t > 1 && t < S.end - 1);
+      console.log(`   BeatThis ${S.id}: temps F ${pct(fMeasure(refBeats, inR(bt.beats)))} | 1ers temps F ${pct(fMeasure(refBars, inR(bt.downbeats)))} (app : ${pct(beatF)} / ${pct(barF)})`); }
+    // accords de référence (fenêtre d'un temps), majeur/mineur, basse privilégiée
+    const rb = 60 / midiBpm;
+    const refChord = (t) => {
+      const c = new Array(12).fill(0); let low = 999, lowPc = -1;
+      for (const n of allA) { const ov = Math.min(t + rb / 2, n.time + n.dur) - Math.max(t - rb / 2, n.time); if (ov <= 0) continue; c[n.midi % 12] += ov * (n.midi < 52 ? 2 : 1); if (n.midi < low) { low = n.midi; lowPc = n.midi % 12; } }
+      if (c.reduce((s, x) => s + x, 0) < 0.05) return null;
+      let best = null, bs = -1e9;
+      for (let r = 0; r < 12; r++) for (const minor of [false, true]) { const tones = [r, (r + (minor ? 3 : 4)) % 12, (r + 7) % 12]; const s = tones.reduce((x, p) => x + c[p], 0) - 0.5 * c.reduce((x, v, i) => x + (tones.includes(i) ? 0 : v), 0) + (lowPc === r ? 0.3 : 0); if (s > bs) { bs = s; best = { root: r, minor }; } }
+      return best;
+    };
+    let ok = 0, okRoot = 0, tot = 0; const conf = {};
+    for (let t = 2; t < S.end - 1; t += 0.25) {
+      const ref = refChord(t); if (!ref) continue;
+      const m = a.toMusic ? a.toMusic(t) : t; const c = a.chords.find((x) => m >= x.start && m < x.end); if (!c) continue;
+      tot++; if (c.root === ref.root) { okRoot++; if (c.minor === ref.minor) ok++; } else { const k = `${FR[ref.root]}${ref.minor ? 'm' : ''}→${FR[c.root]}${c.minor ? 'm' : ''}`; conf[k] = (conf[k] || 0) + 1; }
+    }
+    if (process.env.DBG) {
+      const [x0, x1] = process.env.DBG.split('-').map(Number); const out = [];
+      for (let t = x0; t < x1; t += rb) { const ref = refChord(t); const m = a.toMusic ? a.toMusic(t) : t; const c = a.chords.find((x) => m >= x.start && m < x.end);
+        const lab = (z) => z ? FR[z.root] + (z.minor ? 'm' : '') : '-'; const bassN = bassA.filter((n) => t >= n.time - 0.05 && t < n.time + n.dur).map((n) => FR[n.midi % 12]).join('/');
+        out.push(`${t.toFixed(1)} ${lab(ref)}${lab(ref) === lab(c) ? '' : ' ≠ ' + lab(c)} [b:${bassN}]`); }
+      console.log(out.join(' | '));
+    }
+    const r = M.arrangeSong(a, { difficulty: 'medium', easyKey: false });
+    const back = (n) => { const t = toA(n.time); return { ...n, time: t, dur: toA(n.time + n.dur) - t }; };
+    const R = r.notes.filter((n) => n.hand === 'R').map(back), L = r.notes.filter((n) => n.hand === 'L').map(back);
+    const row = { song: S.id, mode, bpm: a.bpm, midiBpm: +midiBpm.toFixed(1), beatF, barF, chord: ok / tot, root: okRoot / tot };
+    let txt = `${S.id.padEnd(5)}${mode}${a.melodySrc ? '♪' : ' '}| tempo ${String(a.bpm).padStart(3)} (MIDI ${midiBpm.toFixed(0)}) | temps F ${pct(beatF)} | 1ers temps F ${pct(barF)} | accords ${pct(ok / tot)} (fond. ${pct(okRoot / tot)})`;
+    if (process.env.MDBG && melA.length) {
+      const [x0, x1] = process.env.MDBG.split('-').map(Number); const out = [];
+      for (let t = x0; t < x1; t += rb / 2) { const nm = (ns) => ns.filter((n) => t >= n.time - 0.03 && t < n.time + n.dur).map((n) => FR[n.midi % 12] + (Math.floor(n.midi / 12) - 1)).join('/') || '-';
+        const rr = nm(melA), ee = nm(R); out.push(`${t.toFixed(2)} ${rr}${rr.split('/').some((x) => ee.split('/').some((y) => y.replace(/-?\d+$/, '') === x.replace(/-?\d+$/, ''))) ? ' ✓' : ' ≠ ' + ee}`); }
+      console.log(out.join(' | '));
+    }
+    if (melA.length) { const mt = timeAgreement(melA, R, 3, S.end); const mo = onsetF1(melA, R, 0.15, true); row.mel = mt.accord; row.melOn = mo.f1; txt += ` | mélodie : dans le temps ${pct(mt.accord)}, débuts F1 ${pct(mo.f1)}`; }
+    if (S._us) txt += ` (réf. UltraStar, calage voix ${pct(S._us.agree)})`;
+    if (melA.length && stems?.voice?.length) { const vv = stems.voice.filter((n) => n.time < S.end); const vo = onsetF1(melA, vv, 0.1, true); const va = timeAgreement(melA, vv, 3, S.end); row.voiceOn = vo.f1; txt += ` | voix brute : dans le temps ${pct(va.accord)}, débuts F1 ${pct(vo.f1)}`; }
+    if (bassA.length) { const bt = timeAgreement(bassA, L, 3, S.end); row.bass = bt.accord; txt += ` | basse ${pct(bt.accord)}`; }
+    txt += `\n        échelle ${scale}, calage ${g.toFixed(2)} s, dérive ${(Math.min(...offs) - g).toFixed(2)}..${(Math.max(...offs) - g).toFixed(2)} s | confusions : ${Object.entries(conf).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + '×' + v).join(' ')}`;
+    if (process.env.PLAY) for (const d of ['easy', 'medium', 'full']) {
+      const ar = M.arrangeSong(a, { difficulty: d, easyKey: true });
+      txt += `
+        ${d.padEnd(6)} ${M.playabilityText(ar.notes, a.bpm, a.offset)}`;
+      if (melA.length) {
+        // transposition « tonalité facile » retirée pour comparer à la référence
+        const Rd = ar.notes.filter((n) => n.hand === 'R').map(back).map((n) => ({ ...n, midi: n.midi - ar.transpose }));
+        const mt = timeAgreement(melA, Rd, 3, S.end), mo = onsetF1(melA, Rd, 0.15, true);
+        row['mel_' + d] = mt.accord; row['melOn_' + d] = mo.f1;
+        txt += ` || mélodie ${pct(mt.accord)} / débuts ${pct(mo.f1)}`;
+      }
+      const st = M.handStats(ar.notes, 'R', a.bpm, a.offset); row['R_' + d] = st;
+      row['L_' + d] = M.handStats(ar.notes, 'L', a.bpm, a.offset);
+    }
+    console.log(txt);
+    results.push(row);
+  }
+}
+if (process.argv[6]) fs.writeFileSync(process.argv[6], JSON.stringify(results));

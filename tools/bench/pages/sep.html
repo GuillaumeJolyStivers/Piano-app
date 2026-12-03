@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><input type="file" id="f"><script type="module">
+import { analyzeAudio } from '/src/convert.ts';
+document.getElementById('f').addEventListener('change', async (e) => {
+  const t0 = performance.now();
+  const r = await analyzeAudio(e.target.files[0], (s, p) => console.log('PROGRESS', Math.round(p * 100), s), true);
+  const round = (a) => a.map((row) => row.map((v) => Math.round(v * 1000) / 1000));
+  window.__dump = JSON.stringify({
+    frames: round(r.frames), onsets: round(r.onsets),
+    vocals: { frames: round(r.stems.vocals.frames), onsets: round(r.stems.vocals.onsets) },
+    bass: { frames: round(r.stems.bass.frames), onsets: round(r.stems.bass.onsets) },
+    secs: (performance.now() - t0) / 1000,
+  });
+});
+</script>

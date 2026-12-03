@@ -3,3 +3,13 @@ dist
 .DS_Store
 public/basic-pitch
 public/samples
+
+# Banc d'essai : morceaux de test et résultats, jamais dans le dépôt
+tools/bench/data
+tools/bench/.build
+tools/bench/**/*.wav
+tools/bench/**/*.mp3
+tools/bench/**/*.mid
+tools/bench/**/*.f32
+tools/bench/**/*.npy
+tools/bench/**/*.onnx

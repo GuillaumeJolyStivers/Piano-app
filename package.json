@@ -7,7 +7,9 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-assets.mjs",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "bench:build": "esbuild tools/bench/conversion/bench-entry.ts --bundle --platform=node --format=esm --outfile=tools/bench/.build/bench-cur.mjs --log-level=warning",
+    "bench": "npm run -s bench:build && node tools/bench/conversion/bench.mjs ../.build/bench-cur.mjs tools/bench/data"
   },
   "license": "ISC",
   "devDependencies": {

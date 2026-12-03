@@ -1,0 +1,28 @@
+const { chromium } = require('playwright');
+const S = process.argv[2];
+(async () => {
+  const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }); const p = await b.newPage({ viewport: { width: 1280, height: 860 } });
+  const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
+  await p.goto('http://localhost:4174/');
+  await p.evaluate(() => localStorage.clear()); await p.reload();
+  await p.setInputFiles('#midi-file', S + '/th06/th06_06.mid');
+  await p.waitForSelector('#midi-dialog[open]');
+  const rows = await p.$$eval('.midi-track', rs => rs.map(r => `${r.querySelector('.mt-name').textContent} → ${r.querySelector('select').selectedOptions[0].textContent} (${r.querySelector('.mt-meta').textContent})`));
+  console.log(rows.join('\n'));
+  await p.click('#midi-go');
+  const songs = await p.evaluate(() => JSON.parse(localStorage.getItem('pr.songs.v1')));
+  console.log('pistes enregistrées :', JSON.stringify(songs[0].tracks));
+  await p.click('#user-list .song-card:not(.create-card)');
+  await p.click('#locate-skip').catch(() => {});
+  console.log('bouton :', await p.textContent('#tracks-btn'));
+  await p.click('#tracks-btn');
+  await p.screenshot({ path: S + '/tracks-pop.png' });
+  await p.locator('#tracks-list .tp-row input').first().uncheck();
+  console.log('après coupure :', await p.textContent('#tracks-btn'), '| sauvé :', await p.evaluate(() => localStorage.getItem('pr.muted.v1')));
+  await p.mouse.click(700, 600); console.log('fermé :', await p.$eval('#tracks-pop', e => e.classList.contains('hidden')));
+  await p.click('#start-listen');
+  await p.waitForTimeout(8000);
+  console.log('toujours coupée après relance :', await p.$eval('#tracks-list .tp-row input', e => !e.checked));
+  console.log('errors', errs);
+  await b.close();
+})();
