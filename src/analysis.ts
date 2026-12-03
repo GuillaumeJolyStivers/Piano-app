@@ -341,7 +341,34 @@ export interface StemNotes {
 }
 
 /** Réglages de l'usage de la voix suivie (SwiftF0) */
-export const VOX = { share: 0.3, use: true };
+export const VOX = { share: 0.3, use: true, fill: false, snap: true };
+
+/**
+ * Notes chantées hors de la gamme : ramenées sur la note de la gamme voisine, du côté où la voix
+ * penchait (un chanteur un peu haut ou un peu bas tombe sinon sur la note d'à côté). Les mélodies
+ * de pop sortent très rarement de leur gamme.
+ */
+function snapToScale(notes: RawNote[], scale: Set<number>): RawNote[] {
+  return notes.map((n) => {
+    if (scale.has(((n.midi % 12) + 12) % 12)) return n;
+    const up = scale.has((((n.midi + 1) % 12) + 12) % 12);
+    const down = scale.has((((n.midi - 1) % 12) + 12) % 12);
+    if (!up && !down) return n;
+    const dir = up && down ? ((n.bend ?? 0) >= 0 ? 1 : -1) : up ? 1 : -1;
+    return { ...n, midi: n.midi + dir };
+  });
+}
+
+/**
+ * Mélodie chantée complétée : là où le suivi de la voix n'a rien trouvé (voix noyée dans les
+ * chœurs), on reprend les notes que Basic Pitch entend sur la piste chant.
+ */
+function fillVoice(voice: RawNote[], vocals: RawNote[]): RawNote[] {
+  const sorted = [...voice].sort((a, b) => a.time - b.time);
+  const covered = (t: number) => sorted.some((n) => n.time - 0.06 <= t && n.time + n.dur + 0.06 >= t);
+  const add = vocals.filter((n) => !covered(n.time) && !covered(n.time + Math.min(n.dur, 0.2) * 0.5));
+  return [...voice, ...add].sort((a, b) => a.time - b.time);
+}
 
 /** Part du temps couverte par les notes franches d'une piste, rapportée à celle du mélange. */
 export function stemShare(stem: RawNote[], mix: RawNote[]): number {
@@ -432,7 +459,7 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   let voiceOk: RawNote[] | undefined;
   if (VOX.use && stems.voice?.length && !opts.trusted) {
     const v = stems.voice.filter((n) => n.midi >= 45);
-    if (stemShare(v, raw) >= VOX.share) voiceOk = v;
+    if (stemShare(v, raw) >= VOX.share) voiceOk = VOX.snap && key.confidence > 0.2 ? snapToScale(v, scale) : v;
   }
   const chordInput = vocalsOk ? lessVoice(raw, vocalsOk, CH.voiceW) : raw;
   let chords: Chord[];
@@ -459,7 +486,7 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   // Pistes séparées : chant → mélodie, basse → main gauche, seulement si elles sont fiables.
   // Sur un morceau sans chant, la piste « chant » ne contient que des restes d'autres instruments :
   // on la reconnaît à sa faible part de notes franches par rapport au mélange.
-  if (voiceOk ?? vocalsOk) result.melodySrc = voiceOk ?? vocalsOk;
+  if (voiceOk ?? vocalsOk) result.melodySrc = voiceOk && vocalsOk && VOX.fill ? fillVoice(voiceOk, vocalsOk) : voiceOk ?? vocalsOk;
   if (stems.bass) {
     const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
     if (stemShare(b, raw) >= 0.25) result.bassSrc = b;

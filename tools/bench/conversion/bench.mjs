@@ -13,6 +13,7 @@ for (const kv of (process.env.BSET ?? '').split(';').filter(Boolean)) { const [k
 for (const kv of (process.env.CNSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CN[k] = JSON.parse(v); }
 for (const kv of (process.env.VSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.VOICE[k] = JSON.parse(v); }
 for (const kv of (process.env.RSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.REP[k] = JSON.parse(v); }
+for (const kv of (process.env.XSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.VOX[k] = JSON.parse(v); }
 for (const kv of (process.env.ASET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.ARR[k] = JSON.parse(v); }
 for (const kv of (process.env.BEATSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BEAT[k] = JSON.parse(v); }
 // courbe des attaques audio, calculée comme dans l'app (mono 22 050 Hz)
@@ -218,6 +219,18 @@ for (const S of SONGS) {
         const est3 = Rd.filter((n) => n.time >= 3 && n.time < S.end && inPhrase(n.time));
         const c = corrections(ref3, est3, bt * 0.3, bt * 1.05);
         row['corr_' + d] = c;
+        if (process.env.PITCHDBG && d === 'medium') {
+          // mauvaises hauteurs : écart (demi-tons, classe) et appartenance à la gamme du morceau
+          const scale = new Set(M.scaleOf ? [...M.scaleOf(a.key)].map((x) => (x + 120) % 12) : []);
+          const iv = {}; let outScale = 0, refOut = 0;
+          for (const [rm, em] of c.pairs) {
+            let dd = ((em - rm) % 12 + 12) % 12; if (dd > 6) dd -= 12;
+            iv[dd] = (iv[dd] || 0) + 1;
+            if (!scale.has(((em % 12) + 12) % 12)) outScale++;
+            if (!scale.has(rm % 12)) refOut++;
+          }
+          txt += `\n          hauteurs fausses (${c.pairs.length}) : écarts ${JSON.stringify(iv)} | note jouée hors gamme ${outScale} | note de référence hors gamme ${refOut} | tonalité ${M.keyName ? M.keyName(a.key) : ''}`;
+        }
         if (process.env.MISSDBG && d === 'medium') {
           // notes de référence sans attaque correspondante : pourquoi ?
           const why = (est) => {

@@ -9,6 +9,8 @@ export interface RawNote {
   amp?: number;
   /** Force de l'attaque détectée par l'IA (0..1) : une vraie note rejouée a une attaque forte */
   onset?: number;
+  /** Voix : de combien la hauteur chantée penche par rapport à la note arrondie (-0,5..0,5) */
+  bend?: number;
 }
 
 function groupByStart<T extends { time: number }>(notes: T[], tol = 0.03): T[][] {

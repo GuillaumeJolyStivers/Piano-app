@@ -105,14 +105,14 @@ export function corrections(ref, est, tol, shift) {
       dp[i * W + j] = best; bt[i * W + j] = b;
     }
   }
-  const out = { juste: 0, hauteur: 0, decalage: 0, ajout: 0, suppression: 0 };
+  const out = { juste: 0, hauteur: 0, decalage: 0, ajout: 0, suppression: 0, pairs: [] };
   for (let i = n, j = m; i > 0 || j > 0; ) {
     const b = bt[i * W + j];
     if (b === 1) { out.ajout++; i--; }
     else if (b === 2) { out.suppression++; j--; }
     else {
       const r = R[i - 1], e = E[j - 1];
-      if (Math.abs(r.time - e.time) <= tol) { if (r.midi % 12 === e.midi % 12) out.juste++; else out.hauteur++; } else out.decalage++;
+      if (Math.abs(r.time - e.time) <= tol) { if (r.midi % 12 === e.midi % 12) out.juste++; else { out.hauteur++; out.pairs.push([r.midi, e.midi, e.dur]); } } else out.decalage++;
       i--; j--;
     }
   }

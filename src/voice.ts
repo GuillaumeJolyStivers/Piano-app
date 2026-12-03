@@ -13,7 +13,7 @@ import { SWIFT } from './voice-config';
 export { SWIFT };
 
 /** Réglages du découpage en notes */
-export const VOICE = { holdMs: 80, minDur: 0.08, minConf: 0.55 };
+export const VOICE = { holdMs: 80, minDur: 0.08, minConf: 0.55, bias: 0.3 };
 
 export interface PitchTrack {
   pitch: Float32Array; // Hz (0 : pas de hauteur)
@@ -75,7 +75,8 @@ export function segmentNotes(t: PitchTrack, holdMs = VOICE.holdMs): { start: num
   const L = t.loudness;
   const at = (i: number) => L[i < 0 ? -i - 1 : i >= n ? 2 * n - i - 1 : i]; // bord « symétrique » comme numpy
   for (let f = 0; f < n; f++) {
-    const cc = Math.min(0.99, Math.max(0.01, w[f]));
+    // bias > 0 : les trames peu sûres (voix noyée dans les chœurs) comptent davantage comme du chant
+    const cc = Math.min(0.99, Math.max(0.01, w[f] > 0 ? w[f] + VOICE.bias : 0));
     let left = -Infinity;
     let right = -Infinity;
     for (let j = 0; j < 5; j++) {
@@ -133,8 +134,11 @@ export function segmentNotes(t: PitchTrack, holdMs = VOICE.holdMs): { start: num
 export function voiceNotes(t: PitchTrack): RawNote[] {
   const tune = voiceTuning(t);
   return segmentNotes(t)
-    .filter((n) => n.end - n.start >= VOICE.minDur && n.conf >= VOICE.minConf)
-    .map((n) => ({ midi: Math.round(n.midi - tune), time: n.start, dur: n.end - n.start, amp: Math.min(1, n.conf) }));
+    .filter((n) => n.end - n.start >= VOICE.minDur && n.conf + VOICE.bias >= VOICE.minConf)
+    .map((n) => {
+      const m = n.midi - tune;
+      return { midi: Math.round(m), time: n.start, dur: n.end - n.start, amp: Math.min(1, n.conf), bend: m - Math.round(m) };
+    });
 }
 
 /** Suivi de la voix dans un processus à part (arrêté ensuite). audio : mono, 16 kHz. null en cas d'échec. */

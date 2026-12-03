@@ -11,3 +11,5 @@ export { handStats, playabilityText } from '../../../src/playability';
 export { VOICE } from '../../../src/voice';
 
 export { ARR, REP } from '../../../src/arranger';
+export { segmentNotes, voiceTuning } from '../../../src/voice';
+export { scaleOf } from '../../../src/analysis';
