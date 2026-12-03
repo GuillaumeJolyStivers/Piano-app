@@ -17,7 +17,6 @@ export type SoundId =
 /** Sonorités proposées, rangées par familles dans la liste */
 export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'grand', label: 'Piano à queue', group: 'Claviers' },
-  { id: 'snes', label: 'Piano 16-bit (style SNES)', group: 'Claviers' },
   { id: 'epiano', label: 'Piano électrique', group: 'Claviers' },
   { id: 'harpsichord', label: 'Clavecin', group: 'Claviers' },
   { id: 'guitar', label: 'Guitare acoustique', group: 'Cordes pincées' },
@@ -43,6 +42,7 @@ export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'atarist', label: 'Atari ST (YM2149)', group: 'Ordinateurs et consoles 80-90' },
   { id: 'msx', label: 'MSX (Konami SCC)', group: 'Ordinateurs et consoles 80-90' },
   { id: 'retro', label: 'Console 8-bit (NES)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'snes', label: 'Piano 16-bit (console SNES)', group: 'Ordinateurs et consoles 80-90' },
   { id: 'gameboy', label: 'Game Boy', group: 'Ordinateurs et consoles 80-90' },
   { id: 'amiga', label: 'Amiga (échantillons 8 bits)', group: 'Ordinateurs et consoles 80-90' },
   { id: 'adlib', label: 'AdLib / Sound Blaster (OPL2)', group: 'Ordinateurs et consoles 80-90' },
