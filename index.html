@@ -187,7 +187,6 @@
         <label class="toggle" title="Les notes jouées sur le piano s'écrivent à la tête de lecture"><input type="checkbox" id="ed-step" /> 🎹 Saisie au piano</label>
         <button id="ed-play" class="btn small">▶ Écouter</button>
         <button id="ed-rec" class="btn small" title="Une mesure de décompte, puis ce que tu joues au piano s'écrit (calé sur la grille)">⏺ Enregistrer en jouant</button>
-        <label class="toggle" id="ed-backing-row" title="Voir (en gris) et entendre l'accompagnement du morceau"><input type="checkbox" id="ed-backing" checked /> Avec l'accompagnement</label>
         <label class="toggle" title="Un clic à chaque temps pendant l'écoute"><input type="checkbox" id="ed-metro" /> Métronome</label>
         <span class="ed-group">
           <button id="ed-undo" class="btn small" title="Annuler (Cmd+Z)">↶</button>
@@ -210,6 +209,14 @@
           <button id="ed-bar-dup" class="btn small" title="Recopier les mesures sélectionnées juste après">⧉ Dupliquer</button>
           <button id="ed-bar-del" class="btn small" title="Supprimer les mesures sélectionnées (la suite avance)">✕ Supprimer</button>
         </span>
+      </div>
+      <div class="ed-sheets-bar">
+        <div id="ed-sheets" class="ed-tabs" role="tablist" aria-label="Feuilles"></div>
+        <button id="ed-sheet-add" class="btn small" title="Nouvelle feuille, avec son propre son">＋ Feuille</button>
+        <label class="sound">Son de la feuille <select id="ed-sheet-sound"></select></label>
+        <button id="ed-sheet-play" class="btn small" title="Les notes de cette feuille seront celles à jouer au clavier dans le jeu ; les autres feuilles accompagnent">🎹 Jouer celle-ci au clavier</button>
+        <button id="ed-sheet-rename" class="btn small">✎ Renommer</button>
+        <button id="ed-sheet-del" class="btn small">🗑 Supprimer la feuille</button>
       </div>
       <div class="stage"><canvas id="ed-canvas"></canvas></div>
       <p class="ed-help muted">

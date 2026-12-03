@@ -9,17 +9,8 @@ import type { InputManager } from './input';
 import { frName, isBlack, octave } from './notes';
 import type { AppOutput } from './output';
 import { loadMuted } from './storage';
-import type { TrackSound } from './synth';
-import type { BackingNote, Hand, Note, Song } from './types';
-
-/** Note d'accompagnement (non modifiable ici), en temps */
-interface BNote {
-  midi: number;
-  start: number;
-  len: number;
-  vel?: number;
-  tr?: number;
-}
+import { SOUNDS, type SoundId, type TrackSound } from './synth';
+import type { BackingNote, BackingTrack, Hand, Note, Song } from './types';
 
 interface ENote {
   id: number;
@@ -27,7 +18,26 @@ interface ENote {
   start: number; // en temps (battements)
   len: number; // en temps
   hand: Hand;
+  /** force (accompagnement venu d'un MIDI) */
+  vel?: number;
 }
+
+/**
+ * Feuille : des notes jouées avec leur propre son (piano à queue, ZX Spectrum…). Une seule est
+ * jouée au clavier dans le jeu (🎹, mains droite et gauche) ; les autres accompagnent.
+ */
+interface Sheet {
+  name: string;
+  /** son de la feuille ; null : le son choisi dans le jeu */
+  sound: TrackSound | null;
+  notes: ENote[];
+  /** coupée pendant l'écoute dans l'éditeur */
+  muted: boolean;
+  /** accompagnement sans pistes (morceau converti) : réenregistré tel quel s'il n'a pas changé de son */
+  untracked?: boolean;
+}
+
+const SHEET_COLORS = ['#a78bfa', '#34d399', '#f472b6', '#facc15', '#22d3ee', '#fb7185', '#a3e635', '#f97316'];
 
 type HandMode = 'auto' | Hand;
 type Tool = 'pencil' | 'select';
@@ -37,10 +47,14 @@ type Drag =
   | { kind: 'band'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
   | { kind: 'ruler'; bar: number; moved: boolean; x0: number };
 
-/** État pour « annuler » : notes (copie), accompagnement et accords (tableaux jamais modifiés sur place) */
+/**
+ * État pour « annuler » : la feuille affichée est copiée ; les autres sont gardées telles quelles
+ * (leurs notes ne sont jamais modifiées sur place : elles sont recopiées avant de devenir modifiables).
+ */
 interface Snap {
-  notes: string;
-  backing: BNote[];
+  cur: number;
+  played: number;
+  sheets: (Omit<Sheet, 'notes'> & { notes: ENote[] | string })[];
   chords: { start: number; name: string }[];
 }
 
@@ -60,14 +74,22 @@ export interface EditorDeps {
   onSave: (song: Song, play: boolean) => void;
   onClose: () => void;
   toast: (msg: string) => void;
-  /** Les pistes d'accompagnement jouent avec leur instrument d'origine (réglage du jeu) */
-  midiSounds?: () => boolean;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export class Editor {
-  private notes: ENote[] = [];
+  private sheets: Sheet[] = [{ name: 'Feuille 1', sound: null, notes: [], muted: false }];
+  /** feuille affichée et modifiée */
+  private cur = 0;
+  /** feuille jouée au clavier dans le jeu */
+  private played = 0;
+  private get notes(): ENote[] {
+    return this.sheets[this.cur].notes;
+  }
+  private set notes(v: ENote[]) {
+    this.sheets[this.cur].notes = v;
+  }
   private selected = new Set<number>();
   private nextId = 1;
   private bpm = 90;
@@ -92,10 +114,8 @@ export class Editor {
   private source: Song | null = null;
   /** Lecture : événements triés (en temps), programmés au fur et à mesure */
   private playing: { startBeat: number; t0: number; timers: number[]; end: number; events: { at: number; fn: () => void }[]; next: number } | null = null;
-  /** Accompagnement et accords du morceau (convertis en temps : ils suivent un changement de tempo) */
-  private backing: BNote[] = [];
+  /** Accords du morceau (en temps : ils suivent un changement de tempo) */
   private chordMarks: { start: number; name: string }[] = [];
-  private withBacking = true;
   private metronome = false;
   /** Enregistrement en jouant : début (en temps), touches enfoncées (temps d'appui) */
   private recording: { from: number; held: Map<number, number>; count: number } | null = null;
@@ -119,16 +139,40 @@ export class Editor {
     this.beatsPerBar = song?.beatsPerBar || 4;
     const spb = 60 / this.bpm;
     this.nextId = 1;
-    this.notes = (song?.notes ?? []).map((n) => ({
+    const toE = (midi: number, time: number, dur: number, hand: Hand, vel?: number): ENote => ({
       id: this.nextId++,
-      midi: n.midi,
-      start: Math.round((n.time / spb) * 1000) / 1000,
-      len: Math.max(0.05, Math.round((n.dur / spb) * 1000) / 1000),
-      hand: n.hand,
-    }));
-    this.backing = (song?.backing ?? []).map((b) => ({ midi: b.midi, start: b.time / spb, len: b.dur / spb, vel: b.vel, tr: b.tr }));
+      midi,
+      start: Math.round((time / spb) * 1000) / 1000,
+      len: Math.max(0.05, Math.round((dur / spb) * 1000) / 1000),
+      hand,
+      ...(vel !== undefined ? { vel } : {}),
+    });
+    // feuilles : la partie au clavier, puis une par piste d'accompagnement
+    this.sheets = [
+      {
+        name: song ? song.partName ?? 'Clavier' : 'Feuille 1',
+        sound: song?.sound ?? null,
+        notes: (song?.notes ?? []).map((n) => toE(n.midi, n.time, n.dur, n.hand)),
+        muted: false,
+      },
+    ];
+    const back = song?.backing ?? [];
+    const tracks = song?.tracks ?? [];
+    const muted = new Set(song ? loadMuted(song.id) : []);
+    tracks.forEach((t, i) =>
+      this.sheets.push({
+        name: t.name || `Piste ${i + 1}`,
+        sound: t.sound ?? null,
+        notes: back.filter((b) => b.tr === i).map((b) => toE(b.midi, b.time, b.dur, 'R', b.vel)),
+        muted: muted.has(i),
+      }),
+    );
+    const loose = back.filter((b) => b.tr === undefined || b.tr >= tracks.length);
+    if (loose.length)
+      this.sheets.push({ name: 'Accompagnement', sound: null, notes: loose.map((b) => toE(b.midi, b.time, b.dur, 'R', b.vel)), muted: false, untracked: !tracks.length });
+    this.cur = 0;
+    this.played = 0;
     this.chordMarks = (song?.chords ?? []).map((c) => ({ start: c.time / spb, name: c.name }));
-    $('ed-backing-row').classList.toggle('hidden', !this.backing.length);
     this.selected.clear();
     this.undoStack = [];
     this.redoStack = [];
@@ -201,7 +245,24 @@ export class Editor {
   // ---------------------------------------------------------------- historique
 
   private snapshot(): Snap {
-    return { notes: JSON.stringify(this.notes), backing: this.backing, chords: this.chordMarks };
+    return {
+      cur: this.cur,
+      played: this.played,
+      chords: this.chordMarks,
+      sheets: this.sheets.map((sh, i) => ({ ...sh, notes: i === this.cur ? JSON.stringify(sh.notes) : sh.notes })),
+    };
+  }
+
+  /** Rien n'a changé depuis cet état (pour retirer une étape d'annulation inutile) */
+  private sameAs(st: Snap | undefined): boolean {
+    return (
+      !!st &&
+      st.cur === this.cur &&
+      st.played === this.played &&
+      st.chords === this.chordMarks &&
+      st.sheets.length === this.sheets.length &&
+      st.sheets.every((sh, i) => (i === this.cur ? sh.notes === JSON.stringify(this.notes) : sh.notes === this.sheets[i].notes) && sh.sound === this.sheets[i].sound && sh.name === this.sheets[i].name)
+    );
   }
 
   /** À appeler avant chaque modification. */
@@ -213,10 +274,11 @@ export class Editor {
   }
 
   private restore(state: Snap) {
-    this.notes = JSON.parse(state.notes);
-    this.backing = state.backing;
+    this.sheets = state.sheets.map((sh) => ({ ...sh, notes: typeof sh.notes === 'string' ? (JSON.parse(sh.notes) as ENote[]) : sh.notes }));
+    this.cur = state.cur;
+    this.played = state.played;
     this.chordMarks = state.chords;
-    this.nextId = this.notes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+    this.nextId = this.sheets.reduce((m, sh) => sh.notes.reduce((k, n) => Math.max(k, n.id), m), 0) + 1;
     for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
     this.dirty = true;
     this.syncUi();
@@ -294,7 +356,7 @@ export class Editor {
   }
 
   /**
-   * Décale tout ce qui commence à partir de `at` (notes, accompagnement, accords) de `by` temps.
+   * Décale tout ce qui commence à partir de `at` (notes de toutes les feuilles, accords) de `by` temps.
    * by < 0 : la plage [at + by, at[ est supprimée avant. Les tableaux sont recréés (« annuler »).
    */
   private shiftFrom(at: number, by: number) {
@@ -303,8 +365,7 @@ export class Editor {
     const move = (start: number) => (start >= at - 1e-6 ? Math.round((start + by) * 1000) / 1000 : start);
     // une note qui commence avant la plage supprimée et la traverse est raccourcie
     const clip = (start: number, len: number) => (by < 0 && start < cut - 1e-6 && start + len > cut ? Math.max(this.snap, cut - start) : len);
-    this.notes = this.notes.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
-    this.backing = this.backing.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
+    for (const sh of this.sheets) sh.notes = sh.notes.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
     this.chordMarks = this.chordMarks.filter((c) => !inCut(c.start)).map((c) => ({ ...c, start: move(c.start) }));
     for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
   }
@@ -343,13 +404,15 @@ export class Editor {
     const b = s.to * this.beatsPerBar;
     const len = b - a;
     const inside = <T extends { start: number }>(x: T) => x.start >= a - 1e-6 && x.start < b - 1e-6;
-    const notes = this.notes.filter(inside);
-    const back = this.backing.filter(inside);
+    const copies = this.sheets.map((sh) => sh.notes.filter(inside));
     const chords = this.chordMarks.filter(inside);
     this.shiftFrom(b, len);
     this.selected.clear();
-    for (const n of notes) this.selected.add(this.addNote(n.midi, n.start + len, n.len, n.hand).id);
-    this.backing = [...this.backing, ...back.map((x) => ({ ...x, start: x.start + len }))].sort((x, y) => x.start - y.start);
+    this.sheets.forEach((sh, i) => {
+      const add = copies[i].map((n) => ({ ...n, id: this.nextId++, start: n.start + len }));
+      sh.notes = [...sh.notes, ...add];
+      if (i === this.cur) for (const n of add) this.selected.add(n.id);
+    });
     this.chordMarks = [...this.chordMarks, ...chords.map((x) => ({ ...x, start: x.start + len }))].sort((x, y) => x.start - y.start);
     this.barSel = { from: s.to, to: s.to + (s.to - s.from) };
     this.deps.toast('Mesures dupliquées à la suite.');
@@ -399,7 +462,8 @@ export class Editor {
 
   private preview(midi: number) {
     this.deps.out.unlock();
-    this.deps.out.noteOn(midi, 85, 0.35);
+    const snd = this.sheets[this.cur].sound;
+    this.deps.out.noteOn(midi, 85, 0.35, false, snd ?? undefined);
   }
 
   // ---------------------------------------------------------------- saisie au piano
@@ -446,27 +510,27 @@ export class Editor {
     // enregistrement : depuis le début de la mesure, après une mesure de décompte
     const from = rec ? Math.floor(this.playhead / this.beatsPerBar + 1e-6) * this.beatsPerBar : this.playhead;
     const startBeat = rec ? from - this.beatsPerBar : from;
-    const todo = this.notes.filter((n) => n.start >= from - 1e-6);
-    const back = this.withBacking ? this.backing.filter((b) => b.start >= from - 1e-6) : [];
-    if (!rec && !todo.length && !back.length) {
+    // toutes les feuilles non coupées, chacune avec son son
+    const events: { at: number; fn: () => void }[] = [];
+    let end = 0;
+    const out = this.deps.out;
+    this.sheets.forEach((sh, i) => {
+      if (sh.muted) return;
+      const sound = sh.sound ?? undefined;
+      const main = i === this.played;
+      for (const n of sh.notes) {
+        if (n.start < from - 1e-6) continue;
+        end = Math.max(end, n.start + n.len);
+        const vel = main ? (n.hand === 'R' ? 90 : 72) : Math.round((n.vel ?? 80) * 0.75);
+        events.push({ at: n.start, fn: () => out.noteOn(n.midi, vel, n.len * spb * 0.97, !main, sound) });
+      }
+    });
+    if (!rec && !events.length) {
       this.deps.toast('Aucune note à écouter après la tête de lecture.');
       return;
     }
     this.deps.out.unlock();
-    const out = this.deps.out;
-    const events: { at: number; fn: () => void }[] = todo.map((n) => ({
-      at: n.start,
-      fn: () => out.noteOn(n.midi, n.hand === 'R' ? 90 : 72, n.len * spb * 0.97),
-    }));
-    // accompagnement : comme dans le jeu (pistes coupées respectées, instruments d'origine si réglé)
-    const muted = new Set(this.source ? loadMuted(this.source.id) : []);
-    for (const b of back) {
-      if (b.tr !== undefined && muted.has(b.tr)) continue;
-      const t = b.tr !== undefined ? this.source?.tracks?.[b.tr] : undefined;
-      const sound: TrackSound | undefined = t && (t.sound === 'drums' || (this.deps.midiSounds?.() ?? true)) ? t.sound : undefined;
-      events.push({ at: b.start, fn: () => out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.len * spb, true, sound) });
-    }
-    const end = rec ? Infinity : Math.max(...todo.map((n) => n.start + n.len), ...back.map((b) => b.start + b.len));
+    if (rec) end = Infinity;
     // métronome : un clic par temps, plus fort sur le premier temps de la mesure (toujours pendant
     // un enregistrement, décompte compris ; on le prolonge alors de 10 minutes)
     if (this.metronome || rec) {
@@ -564,25 +628,36 @@ export class Editor {
 
   private toSong(): Song | null {
     const title = $<HTMLInputElement>('ed-title').value.trim() || 'Mon morceau';
-    if (!this.notes.length) {
-      this.deps.toast('Ajoute au moins une note avant d’enregistrer.');
+    const main = this.sheets[this.played];
+    if (!main.notes.length) {
+      this.deps.toast(`La feuille jouée au clavier (🎹 ${main.name}) est vide : ajoute-y des notes avant d’enregistrer.`);
       return null;
     }
     const spb = 60 / this.bpm;
-    const notes: Note[] = this.notes
+    const notes: Note[] = main.notes
       .map((n) => ({ midi: n.midi, time: n.start * spb, dur: Math.max(0.05, n.len * spb * 0.97), hand: n.hand }))
       .sort((a, b) => a.time - b.time || a.midi - b.midi);
     // une chanson fournie avec l'app n'est jamais écrasée : on en fait une copie
     const keepId = this.source && this.source.source !== 'builtin';
-    // accompagnement et accords recalés sur le tempo choisi ; le reste du morceau (pistes, instruments…) est gardé
-    const backing: BackingNote[] = this.backing.map((b) => ({
-      midi: b.midi,
-      time: b.start * spb,
-      dur: b.len * spb,
-      ...(b.vel !== undefined ? { vel: b.vel } : {}),
-      ...(b.tr !== undefined ? { tr: b.tr } : {}),
-    }));
+    // feuilles d'accompagnement → pistes (temps recalés sur le tempo choisi)
+    const acc = this.sheets.filter((_, i) => i !== this.played);
+    const toB = (n: ENote, tr?: number): BackingNote => ({
+      midi: n.midi,
+      time: n.start * spb,
+      dur: n.len * spb,
+      ...(n.vel !== undefined ? { vel: n.vel } : {}),
+      ...(tr !== undefined ? { tr } : {}),
+    });
+    let backing: BackingNote[] = [];
+    let tracks: BackingTrack[] | undefined;
+    if (acc.length === 1 && acc[0].untracked && acc[0].sound === null) backing = acc[0].notes.map((n) => toB(n));
+    else if (acc.length) {
+      tracks = acc.map((sh) => ({ name: sh.name, ...(sh.sound ? { sound: sh.sound } : {}) }));
+      acc.forEach((sh, i) => backing.push(...sh.notes.map((n) => toB(n, i))));
+    }
+    backing.sort((a, b) => a.time - b.time);
     const chords = this.chordMarks.map((c) => ({ time: c.start * spb, name: c.name }));
+    const sound = main.sound && main.sound !== 'drums' ? (main.sound as SoundId) : undefined;
     return {
       ...(this.source ?? {}),
       id: keepId ? this.source!.id : `edit-${Date.now()}`,
@@ -593,7 +668,10 @@ export class Editor {
       beatsPerBar: this.beatsPerBar,
       notes,
       backing: backing.length ? backing : undefined,
+      tracks: tracks?.length ? tracks : undefined,
       chords: chords.length ? chords : undefined,
+      sound,
+      partName: main.name !== 'Clavier' ? main.name : undefined,
       source: keepId ? this.source!.source : 'edit',
       createdAt: this.source?.createdAt ?? Date.now(),
     };
@@ -614,7 +692,6 @@ export class Editor {
     document.querySelectorAll<HTMLButtonElement>('#ed-hand button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.handMode));
     document.querySelectorAll<HTMLButtonElement>('#ed-tool button').forEach((b) => b.classList.toggle('on', b.dataset.v === this.tool));
     $<HTMLInputElement>('ed-step').checked = this.stepInput;
-    $<HTMLInputElement>('ed-backing').checked = this.withBacking;
     $<HTMLInputElement>('ed-metro').checked = this.metronome;
     $<HTMLSelectElement>('ed-snap').value = String(this.snap);
     $('ed-play').textContent = this.playing && !this.recording ? '■ Arrêter' : '▶ Écouter';
@@ -623,6 +700,11 @@ export class Editor {
     $<HTMLButtonElement>('ed-play').disabled = !!this.recording;
     const n = this.selected.size;
     for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del', 'ed-sel-up', 'ed-sel-down', 'ed-sel-snap']) $<HTMLButtonElement>(id).disabled = !n;
+    // les mains n'ont de sens que sur la feuille jouée au clavier
+    const mainSheet = this.cur === this.played;
+    for (const id of ['ed-sel-r', 'ed-sel-l']) $(id).classList.toggle('hidden', !mainSheet);
+    $('ed-hand').classList.toggle('hidden', !mainSheet);
+    this.renderSheets();
     for (const id of ['ed-bar-dup', 'ed-bar-del']) $<HTMLButtonElement>(id).disabled = !this.barSel;
     const bs = this.barSel;
     $('ed-bar-label').textContent = bs ? (bs.to - bs.from > 1 ? `Mesures ${bs.from + 1} à ${bs.to} :` : `Mesure ${bs.from + 1} :`) : 'Mesures :';
@@ -631,9 +713,170 @@ export class Editor {
     const end = this.notes.reduce((m, x) => Math.max(m, x.start + x.len), 0);
     const bars = Math.ceil(end / this.beatsPerBar);
     $('ed-status').textContent =
-      `${this.notes.length} note${this.notes.length > 1 ? 's' : ''} · ${bars} mesure${bars > 1 ? 's' : ''}` +
+      `${this.sheets[this.cur].name} : ${this.notes.length} note${this.notes.length > 1 ? 's' : ''} · ${bars} mesure${bars > 1 ? 's' : ''}` +
       (n ? ` · ${n} sélectionnée${n > 1 ? 's' : ''}` : '') +
       (this.dirty ? ' · modifications non enregistrées' : '');
+  }
+
+  // ---------------------------------------------------------------- feuilles
+
+  /** Couleur d'une note : mains (bleu / orange) sur la feuille jouée au clavier, sinon celle de la feuille */
+  private colorOf(sheet: number, hand: Hand): { fill: string; edge: string } {
+    if (sheet === this.played) return COLORS[hand];
+    const c = SHEET_COLORS[(sheet + SHEET_COLORS.length - 1) % SHEET_COLORS.length];
+    return { fill: c, edge: '#0b0e1d' };
+  }
+
+  /** Change de feuille affichée (ses notes sont recopiées : l'historique garde les anciennes) */
+  private selectSheet(i: number) {
+    if (i === this.cur || !this.sheets[i]) return;
+    this.sheets[i].notes = this.sheets[i].notes.map((n) => ({ ...n }));
+    this.cur = i;
+    this.selected.clear();
+    this.syncUi();
+  }
+
+  private addSheet() {
+    this.checkpoint();
+    const n = this.sheets.length + 1;
+    this.sheets.push({ name: `Feuille ${n}`, sound: null, notes: [], muted: false });
+    this.selectSheet(this.sheets.length - 1);
+    this.deps.toast(`Feuille ${n} ajoutée : choisis son son, puis écris ou enregistre ses notes.`);
+  }
+
+  private deleteSheet() {
+    if (this.sheets.length < 2) {
+      this.deps.toast('Il faut garder au moins une feuille.');
+      return;
+    }
+    const sh = this.sheets[this.cur];
+    if (sh.notes.length && !confirm(`Supprimer la feuille « ${sh.name} » et ses ${sh.notes.length} notes ?`)) return;
+    this.checkpoint();
+    const i = this.cur;
+    this.sheets.splice(i, 1);
+    if (this.played === i) this.played = 0;
+    else if (this.played > i) this.played--;
+    this.cur = Math.min(i, this.sheets.length - 1);
+    this.sheets[this.cur].notes = this.sheets[this.cur].notes.map((n) => ({ ...n }));
+    this.selected.clear();
+    this.syncUi();
+  }
+
+  private renameSheet(i = this.cur) {
+    const sh = this.sheets[i];
+    const name = prompt('Nom de la feuille :', sh.name)?.trim();
+    if (!name || name === sh.name) return;
+    this.checkpoint();
+    sh.name = name.slice(0, 40);
+    sh.untracked = false;
+    this.syncUi();
+  }
+
+  /** Les notes de la feuille affichée seront jouées au clavier dans le jeu */
+  private playSheetAtKeyboard() {
+    if (this.cur === this.played) return;
+    const sh = this.sheets[this.cur];
+    if (sh.sound === 'drums') {
+      this.deps.toast('Une feuille de batterie ne peut pas se jouer au clavier : choisis un autre son.');
+      return;
+    }
+    this.checkpoint();
+    // notes venues d'un accompagnement (toutes « main droite ») : mains réparties selon la hauteur
+    if (sh.notes.every((n) => n.hand === 'R')) for (const n of sh.notes) n.hand = n.midi < 60 ? 'L' : 'R';
+    sh.untracked = false;
+    this.sheets[this.played].untracked = false;
+    this.played = this.cur;
+    this.deps.toast(`« ${sh.name} » sera jouée au clavier dans le jeu.`);
+    this.syncUi();
+  }
+
+  private setSheetSound(v: string) {
+    const sh = this.sheets[this.cur];
+    const sound = (v || null) as TrackSound | null;
+    if (sound === 'drums' && this.cur === this.played) {
+      this.deps.toast('La feuille jouée au clavier ne peut pas être une batterie.');
+      this.syncUi();
+      return;
+    }
+    this.checkpoint();
+    sh.sound = sound;
+    sh.untracked = false;
+    // un petit arpège pour entendre le son choisi
+    const out = this.deps.out;
+    out.unlock();
+    [60, 64, 67, 72].forEach((m, k) => window.setTimeout(() => out.noteOn(sound === 'drums' ? [36, 38, 42, 49][k] : m, 85, 0.4, false, sound ?? undefined), k * 160));
+    this.syncUi();
+  }
+
+  /** Onglets des feuilles et réglages de la feuille affichée */
+  private renderSheets() {
+    const bar = $('ed-sheets');
+    bar.replaceChildren(
+      ...this.sheets.map((sh, i) => {
+        const b = document.createElement('button');
+        b.className = 'ed-tab' + (i === this.cur ? ' on' : '') + (sh.muted ? ' muted' : '');
+        b.dataset.i = String(i);
+        b.title = 'Double-clic : renommer';
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.background = i === this.played ? 'linear-gradient(90deg,#4f9dff 50%,#ff9f43 50%)' : this.colorOf(i, 'R').fill;
+        const label = document.createElement('span');
+        label.textContent = `${i === this.played ? '🎹 ' : ''}${sh.name}`;
+        const snd = document.createElement('span');
+        snd.className = 'snd';
+        snd.textContent = sh.sound === 'drums' ? 'Batterie' : sh.sound ? SOUNDS.find((x) => x.id === sh.sound)?.label ?? sh.sound : 'son du jeu';
+        const mute = document.createElement('span');
+        mute.className = 'mute';
+        mute.textContent = sh.muted ? '🔇' : '🔊';
+        mute.title = sh.muted ? 'Réactiver à l’écoute' : 'Couper à l’écoute';
+        mute.dataset.mute = String(i);
+        b.append(dot, label, snd, mute);
+        return b;
+      }),
+    );
+    const sh = this.sheets[this.cur];
+    $<HTMLSelectElement>('ed-sheet-sound').value = sh.sound ?? '';
+    const drumsOpt = $<HTMLSelectElement>('ed-sheet-sound').querySelector<HTMLOptionElement>('option[value="drums"]');
+    if (drumsOpt) drumsOpt.disabled = this.cur === this.played;
+    $<HTMLButtonElement>('ed-sheet-play').disabled = this.cur === this.played;
+    $('ed-sheet-play').textContent = this.cur === this.played ? '🎹 Jouée au clavier' : '🎹 Jouer celle-ci au clavier';
+    $<HTMLButtonElement>('ed-sheet-del').disabled = this.sheets.length < 2;
+  }
+
+  private bindSheets() {
+    const sel = $<HTMLSelectElement>('ed-sheet-sound');
+    const groups = [...new Set(SOUNDS.map((x) => x.group))];
+    sel.innerHTML =
+      '<option value="">Son choisi dans le jeu</option>' +
+      groups.map((g) => `<optgroup label="${g}">` + SOUNDS.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${x.label}</option>`).join('') + '</optgroup>').join('') +
+      '<optgroup label="Percussions"><option value="drums">Batterie (notes = instruments de batterie)</option></optgroup>';
+    sel.addEventListener('change', () => {
+      this.setSheetSound(sel.value);
+      sel.blur();
+    });
+    const tabs = $('ed-sheets');
+    tabs.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const m = t.closest<HTMLElement>('[data-mute]');
+      if (m) {
+        const sh = this.sheets[Number(m.dataset.mute)];
+        sh.muted = !sh.muted;
+        this.syncUi();
+        return;
+      }
+      const b = t.closest<HTMLElement>('.ed-tab');
+      if (b) this.selectSheet(Number(b.dataset.i));
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    tabs.addEventListener('dblclick', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('.ed-tab');
+      if (b && !(e.target as HTMLElement).closest('[data-mute]')) this.renameSheet(Number(b.dataset.i));
+    });
+    $('ed-sheet-add').addEventListener('click', () => this.addSheet());
+    $('ed-sheet-del').addEventListener('click', () => this.deleteSheet());
+    $('ed-sheet-play').addEventListener('click', () => this.playSheetAtKeyboard());
+    $('ed-sheet-rename').addEventListener('click', () => this.renameSheet());
+    for (const id of ['ed-sheet-add', 'ed-sheet-del', 'ed-sheet-play', 'ed-sheet-rename']) $(id).addEventListener('mouseup', () => $(id).blur());
   }
 
   private bindUi() {
@@ -659,7 +902,7 @@ export class Editor {
     $<HTMLInputElement>('ed-title').addEventListener('input', () => { this.dirty = true; this.syncUi(); });
     $('ed-play').addEventListener('click', () => this.togglePlay());
     $('ed-rec').addEventListener('click', () => this.toggleRecord());
-    $<HTMLInputElement>('ed-backing').addEventListener('change', (e) => { this.withBacking = (e.target as HTMLInputElement).checked; this.syncUi(); });
+    this.bindSheets();
     $<HTMLInputElement>('ed-metro').addEventListener('change', (e) => { this.metronome = (e.target as HTMLInputElement).checked; this.syncUi(); });
     $('ed-undo').addEventListener('click', () => this.undo());
     $('ed-redo').addEventListener('click', () => this.redo());
@@ -846,8 +1089,7 @@ export class Editor {
     if (d.kind === 'ruler' && d.moved) this.playhead = (this.barSel?.from ?? 0) * this.beatsPerBar;
     if (d.kind === 'resize' || d.kind === 'move') {
       // rien n'a bougé : on retire l'étape d'annulation inutile
-      const top = this.undoStack[this.undoStack.length - 1];
-      if (top && top.notes === JSON.stringify(this.notes) && top.backing === this.backing && top.chords === this.chordMarks) this.undoStack.pop();
+      if (this.sameAs(this.undoStack[this.undoStack.length - 1])) this.undoStack.pop();
       if (d.kind === 'resize') {
         const sel = this.selectedNotes();
         if (sel.length === 1) this.lastLen = sel[0].len; // la prochaine note aura cette durée
@@ -962,18 +1204,21 @@ export class Editor {
       ctx.fillRect(x0, this.yOf(this.hover.midi) + 1, this.lastLen * this.pxPerBeat, this.rowH - 2);
     }
 
-    // accompagnement (gris, non modifiable) : pour corriger la mélodie dans son contexte
-    if (this.withBacking && this.backing.length) {
-      ctx.fillStyle = 'rgba(200,206,235,0.16)';
-      for (const b of this.backing) {
+    // les autres feuilles, en transparence (dans leur couleur) : pour écrire dans le contexte
+    this.sheets.forEach((sh, i) => {
+      if (i === this.cur) return;
+      ctx.globalAlpha = sh.muted ? 0.1 : 0.25;
+      for (const b of sh.notes) {
         const x0 = this.xOf(b.start);
         const w = b.len * this.pxPerBeat;
         if (x0 + w < KB_W || x0 > W) continue;
         const y = this.yOf(b.midi);
         if (y + this.rowH < RULER_H || y > H) continue;
+        ctx.fillStyle = this.colorOf(i, b.hand).fill;
         ctx.fillRect(Math.max(KB_W, x0), y + 2, Math.max(2, w - 1), this.rowH - 4);
       }
-    }
+      ctx.globalAlpha = 1;
+    });
 
     // notes
     ctx.font = `600 ${Math.min(11, this.rowH - 3)}px system-ui, sans-serif`;
@@ -986,7 +1231,7 @@ export class Editor {
       const y = this.yOf(n.midi);
       if (y + this.rowH < RULER_H || y > H) continue;
       const sel = this.selected.has(n.id);
-      const col = COLORS[n.hand];
+      const col = this.colorOf(this.cur, n.hand);
       ctx.fillStyle = col.fill;
       ctx.globalAlpha = sel ? 1 : 0.85;
       roundRect(ctx, x0 + 0.5, y + 1, Math.max(3, w - 1), this.rowH - 2, 3);

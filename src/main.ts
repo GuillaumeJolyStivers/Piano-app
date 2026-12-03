@@ -653,7 +653,6 @@ const editor = new Editor({
   input,
   out: appOut,
   toast,
-  midiSounds: () => settings.midiSounds,
   onSave: (song, play) => {
     const i = userSongs.findIndex((s) => s.id === song.id);
     if (i >= 0) userSongs[i] = song;
@@ -726,6 +725,10 @@ function startGame() {
   if (!current) return;
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
+  // son propre au morceau (feuille jouée au clavier dans l'éditeur), sinon le son choisi
+  const songSound = current.sound && SOUNDS.some((s) => s.id === current!.sound) ? current.sound : settings.sound;
+  synth.setSound(songSound);
+  $<HTMLSelectElement>('opt-sound').value = songSound;
   game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, appOut, onHud, onEnd, demo);
   game.mutedTracks = new Set(loadMuted(current.id));
   // clavier MIDI de moins de 88 touches : morceau adapté à ses touches
@@ -809,7 +812,7 @@ function onEnd(r: GameResult) {
 // ---------------- Réglages ----------------
 
 // ---------- Menu des pistes d'accompagnement (MIDI) ----------
-const soundLabel = (s: string) => (s === 'drums' ? 'Batterie' : SOUNDS.find((x) => x.id === s)?.label ?? s);
+const soundLabel = (s?: string) => (!s ? 'Son du jeu' : s === 'drums' ? 'Batterie' : SOUNDS.find((x) => x.id === s)?.label ?? s);
 
 function renderTracksMenu() {
   const tracks = current?.tracks ?? [];
@@ -1010,7 +1013,7 @@ function openExport(song: Song) {
   $('export-title').textContent = song.title;
   $('export-status').textContent = '';
   $('export-error').classList.add('hidden');
-  $<HTMLSelectElement>('export-sound').value = settings.sound;
+  $<HTMLSelectElement>('export-sound').value = song.sound ?? settings.sound;
   const hasBacking = !!song.backing?.length;
   $('export-accomp-row').classList.toggle('hidden', !hasBacking);
   $<HTMLInputElement>('export-accomp').checked = hasBacking && settings.accompaniment;
@@ -1205,6 +1208,9 @@ $('end-listen').addEventListener('click', () => setDemo(true));
 const back = () => {
   game?.destroy();
   game = null;
+  // un morceau avait son propre son : on revient au son choisi
+  synth.setSound(settings.sound);
+  $<HTMLSelectElement>('opt-sound').value = settings.sound;
   show('library');
   renderLibrary();
 };

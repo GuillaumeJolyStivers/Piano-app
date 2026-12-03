@@ -24,10 +24,11 @@ export interface BackingNote {
   tr?: number;
 }
 
-/** Piste d'accompagnement d'un MIDI : son nom et l'instrument qui la joue */
+/** Piste d'accompagnement (MIDI importé, ou feuille de l'éditeur) : son nom et l'instrument qui la joue */
 export interface BackingTrack {
   name: string;
-  sound: TrackSound;
+  /** instrument de la piste ; absent : le son choisi dans le jeu */
+  sound?: TrackSound;
 }
 
 export interface Song {
@@ -44,6 +45,10 @@ export interface Song {
   tracks?: BackingTrack[];
   /** Noms des accords à afficher au-dessus des notes (accompagnement) */
   chords?: { time: number; name: string }[];
+  /** Son du morceau dans le jeu (feuille jouée au clavier) ; absent : le son choisi dans le jeu */
+  sound?: SoundId;
+  /** Nom de la feuille jouée au clavier (éditeur) */
+  partName?: string;
   source: 'builtin' | 'midi' | 'audio' | 'edit';
   createdAt?: number;
 }

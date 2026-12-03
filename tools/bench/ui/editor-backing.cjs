@@ -33,7 +33,7 @@ const S = process.argv[2];
   await p.click('#user-list .song-card:not(.create-card) .edit, #user-list .song-card:not(.create-card) [title*="Modifier"]');
   await p.waitForSelector('#editor.active');
   await p.waitForTimeout(500);
-  console.log('case accompagnement visible :', await p.isVisible('#ed-backing-row'), '| cochée :', await p.isChecked('#ed-backing'));
+  console.log('feuilles :', (await p.$$('#ed-sheets .ed-tab')).length, '(clavier + une par piste)');
   await p.screenshot({ path: S + '/editor-backing.png' });
   // écoute avec métronome : du son pendant 3 s
   await p.check('#ed-metro');

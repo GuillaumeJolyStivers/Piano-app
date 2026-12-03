@@ -462,7 +462,7 @@ export class Game {
       if (b.tr !== undefined && this.mutedTracks.has(b.tr)) continue;
       const track = b.tr !== undefined ? this.song.tracks?.[b.tr] : undefined;
       const drums = track?.sound === 'drums';
-      const sound = drums || (track && this.settings.midiSounds) ? track!.sound : undefined;
+      const sound = drums || (track && this.settings.midiSounds) ? track?.sound : undefined;
       // même note déjà lancée à l'instant par une autre piste au même son (doublure) : inutile de la rejouer
       const key = `${sound ?? ''}:${b.midi}`;
       const last = this.lastBacking.get(key);

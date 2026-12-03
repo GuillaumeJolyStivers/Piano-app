@@ -318,3 +318,14 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 #export-dialog label.sound select { flex: 1 1 200px; min-width: 0; max-width: 100%; }
 
 #ed-rec.rec { background: #ff5d73; color: #fff; border-color: #ff5d73; }
+
+/* Feuilles de l'éditeur : une par son */
+.ed-sheets-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 16px; background: #0d1124; border-bottom: 1px solid var(--line); font-size: 13px; }
+.ed-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.ed-tab { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+.ed-tab.on { color: var(--text); border-color: var(--accent); background: #1d2342; font-weight: 600; }
+.ed-tab.muted { opacity: .55; }
+.ed-tab .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.ed-tab .snd { font-size: 11px; color: var(--muted); font-weight: 400; }
+.ed-tab .mute { font-size: 12px; padding: 0 2px; border-radius: 4px; }
+.ed-tab .mute:hover { background: rgba(255,255,255,.1); }

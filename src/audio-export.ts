@@ -34,7 +34,7 @@ export async function renderSong(song: Song, live: Synth, o: RenderOptions, onPr
       if (b.tr !== undefined && o.muted.has(b.tr)) continue;
       const track = b.tr !== undefined ? song.tracks?.[b.tr] : undefined;
       const drums = track?.sound === 'drums';
-      const sound = drums || (track && o.midiSounds) ? track!.sound : undefined;
+      const sound = drums || (track && o.midiSounds) ? track?.sound : undefined;
       // même note lancée au même instant par une autre piste au même son : une seule fois (comme le jeu)
       const key = `${sound ?? ''}:${b.midi}`;
       const prev = last.get(key);

@@ -32,7 +32,7 @@ export function songToMidi(song: Song): Uint8Array {
     const t = midi.addTrack();
     t.name = name;
     t.channel = nextChannel();
-    t.instrument.number = 0;
+    t.instrument.number = song.sound ? PROGRAM[song.sound] ?? 0 : 0;
     for (const n of notes) t.addNote({ midi: n.midi, time: n.time, duration: Math.max(0.03, n.dur), velocity: 0.8 });
   }
   const backing = song.backing ?? [];
@@ -47,7 +47,7 @@ export function songToMidi(song: Song): Uint8Array {
         t.channel = 9;
       } else {
         t.channel = nextChannel();
-        t.instrument.number = PROGRAM[info.sound] ?? 0;
+        t.instrument.number = info.sound ? PROGRAM[info.sound] ?? 0 : 0;
       }
       for (const n of notes) t.addNote({ midi: n.midi, time: n.time, duration: Math.max(0.03, n.dur), velocity: Math.min(1, (n.vel ?? 70) / 127) });
     });

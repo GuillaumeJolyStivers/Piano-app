@@ -46,8 +46,11 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   Crayon pour ajouter, glisser pour déplacer ou allonger, sélection par cadre, copier/coller/dupliquer,
   annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture (avec métronome),
   saisie au piano note par note, et **enregistrement en jouant** (une mesure de décompte, puis ce qui
-  est joué s'écrit en direct, calé sur la grille). L'accompagnement du morceau apparaît en gris et les
-  accords au-dessus, pour corriger la mélodie dans son contexte ; on peut l'entendre pendant l'écoute.
+  est joué s'écrit en direct, calé sur la grille). **Feuilles** : chaque feuille a son propre son
+  (piano à queue, ZX Spectrum, supersaw, batterie…) ; l'une est jouée au clavier dans le jeu (🎹, mains
+  droite et gauche), les autres l'accompagnent (pistes du menu des pistes). Les pistes d'un MIDI importé
+  deviennent des feuilles modifiables. Les autres feuilles apparaissent en transparence et les accords
+  au-dessus, pour écrire dans le contexte ; chaque feuille peut être coupée à l'écoute.
   Outils de correction : octave ±, caler sur la grille, et mesures entières choisies dans la règle
   (insérer, dupliquer, supprimer : l'accompagnement et les accords suivent). Les chansons fournies sont
   modifiées en copie.
