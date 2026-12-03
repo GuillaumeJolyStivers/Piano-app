@@ -766,9 +766,15 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
   // note la plus aiguë parmi celles qui sonnent à son début (mélange seulement)
   const topOf = new Set<RawNote>();
   if (!fromStem && MEL.top) {
-    for (const n of src) {
+    // balayage dans l'ordre du temps : notes qui sonnent au début de chacune (ou démarrent juste après)
+    const byTime = [...src].sort((x, y) => x.time - y.time);
+    let active: RawNote[] = [];
+    let j = 0;
+    for (const n of byTime) {
       const t0 = n.time;
-      if (!src.some((m) => m !== n && m.midi > n.midi && m.time <= t0 + 0.05 && m.time + m.dur > t0 + 0.02)) topOf.add(n);
+      while (j < byTime.length && byTime[j].time <= t0 + 0.05) active.push(byTime[j++]);
+      active = active.filter((m) => m.time + m.dur > t0 + 0.02);
+      if (!active.some((m) => m !== n && m.midi > n.midi)) topOf.add(n);
     }
   }
   const base = (n: RawNote) =>
