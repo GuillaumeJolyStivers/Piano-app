@@ -13,7 +13,7 @@ import { SWIFT } from './voice-config';
 export { SWIFT };
 
 /** Réglages du découpage en notes */
-export const VOICE = { holdMs: 80, minDur: 0.08, minConf: 0.55, bias: 0.3 };
+export const VOICE = { holdMs: 80, minDur: 0.08, minConf: 0.55, bias: 0.3, split: 0 };
 
 export interface PitchTrack {
   pitch: Float32Array; // Hz (0 : pas de hauteur)
@@ -133,12 +133,48 @@ export function segmentNotes(t: PitchTrack, holdMs = VOICE.holdMs): { start: num
 /** Notes chantées prêtes pour l'analyse : accordage compensé, notes trop courtes ou incertaines retirées. */
 export function voiceNotes(t: PitchTrack): RawNote[] {
   const tune = voiceTuning(t);
-  return segmentNotes(t)
+  return splitSyllables(segmentNotes(t), t)
     .filter((n) => n.end - n.start >= VOICE.minDur && n.conf + VOICE.bias >= VOICE.minConf)
     .map((n) => {
       const m = n.midi - tune;
       return { midi: Math.round(m), time: n.start, dur: n.end - n.start, amp: Math.min(1, n.conf), bend: m - Math.round(m) };
     });
+}
+
+/**
+ * Syllabes chantées sur la même note : le découpage par hauteur les réunit en une seule note longue.
+ * On les sépare là où le volume creuse nettement entre deux syllabes (VOICE.split dB ; 0 : jamais).
+ */
+function splitSyllables(notes: { start: number; end: number; midi: number; conf: number }[], t: PitchTrack) {
+  if (!VOICE.split) return notes;
+  const period = SWIFT.hop / SWIFT.sampleRate;
+  const minGap = Math.round(0.08 / period); // syllabes d'au moins 80 ms
+  const out: typeof notes = [];
+  for (const n of notes) {
+    const f0 = Math.round(n.start / period);
+    const f1 = Math.round(n.end / period);
+    if (f1 - f0 < 2 * minGap) {
+      out.push(n);
+      continue;
+    }
+    // volume lissé sur 3 trames
+    const L = (f: number) => (t.loudness[f - 1] + t.loudness[f] + t.loudness[f + 1]) / 3;
+    let a = f0;
+    for (let f = f0 + minGap; f <= f1 - minGap; f++) {
+      if (f - a < minGap) continue;
+      if (!(L(f) <= L(f - 1) && L(f) <= L(f + 1))) continue; // creux local
+      let before = -Infinity;
+      for (let k = a; k < f; k++) before = Math.max(before, L(k));
+      let after = -Infinity;
+      for (let k = f + 1; k <= Math.min(f1 - 1, f + minGap * 3); k++) after = Math.max(after, L(k));
+      if (before - L(f) >= VOICE.split && after - L(f) >= VOICE.split) {
+        out.push({ ...n, start: a * period, end: f * period });
+        a = f;
+      }
+    }
+    out.push({ ...n, start: a * period, end: n.end });
+  }
+  return out;
 }
 
 /** Suivi de la voix dans un processus à part (arrêté ensuite). audio : mono, 16 kHz. null en cas d'échec. */
