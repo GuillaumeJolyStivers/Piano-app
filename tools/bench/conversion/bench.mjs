@@ -3,7 +3,7 @@
 // tempo, temps (battue), premiers temps de mesure, accords, mélodie et basse quand le MIDI les a.
 import fs from 'fs';
 import { createRequire } from 'module';
-import { align, onsetF1, timeAgreement } from './truth.mjs';
+import { align, corrections, onsetF1, timeAgreement } from './truth.mjs';
 import { readUltrastar, readVoiceTrack, alignUltrastar } from './ultrastar.mjs';
 const { Midi } = createRequire(new URL('../../../package.json', import.meta.url))('@tonejs/midi');
 const M = await import(process.argv[2]);
@@ -204,6 +204,37 @@ for (const S of SONGS) {
         const mt = timeAgreement(melA, Rd, 3, S.end), mo = onsetF1(melA, Rd, 0.15, true);
         row['mel_' + d] = mt.accord; row['melOn_' + d] = mo.f1;
         txt += ` || mélodie ${pct(mt.accord)} / débuts ${pct(mo.f1)}`;
+        // retouches pour retrouver la mélodie de référence (par minute de musique)
+        const span = (S.end - 3) / 60, bt = 60 / a.bpm;
+        const ref3 = melA.filter((n) => n.time >= 3);
+        // phrases de la référence (silences de moins de 2 temps comblés) : hors phrases (intro, pont
+        // instrumental), les notes jouées par l'app ne sont pas des erreurs
+        const phr = [];
+        for (const n of [...ref3].sort((x, y) => x.time - y.time)) {
+          const l = phr.at(-1);
+          if (l && n.time - l[1] < 2 * bt) l[1] = Math.max(l[1], n.time + n.dur); else phr.push([n.time, n.time + n.dur]);
+        }
+        const inPhrase = (t) => phr.some(([a2, b2]) => t >= a2 - 0.5 * bt && t <= b2 + 0.5 * bt);
+        const est3 = Rd.filter((n) => n.time >= 3 && n.time < S.end && inPhrase(n.time));
+        const c = corrections(ref3, est3, bt * 0.3, bt * 1.05);
+        row['corr_' + d] = c;
+        if (process.env.MISSDBG && d === 'medium') {
+          // notes de référence sans attaque correspondante : pourquoi ?
+          const why = (est) => {
+            const k = { attaque: 0, fusionnee: 0, recouverte: 0, absente: 0 };
+            for (const r of ref3) {
+              if (est.some((e) => Math.abs(e.time - r.time) <= bt * 0.3)) { k.attaque++; continue; }
+              const on = est.filter((e) => e.time < r.time && e.time + e.dur > r.time);
+              if (on.some((e) => e.midi % 12 === r.midi % 12)) k.fusionnee++;
+              else if (on.length) k.recouverte++;
+              else k.absente++;
+            }
+            return JSON.stringify(k);
+          };
+          const vv = (stems?.voice ?? []).map((n) => { const t = toA ? n.time : n.time; return n; });
+          txt += `\n          notes de référence (${ref3.length}) — main droite : ${why(Rd)} | voix brute : ${vv.length ? why(vv.filter((n) => n.time >= 3)) : '—'}`;
+        }
+        txt += ` || retouches ${Math.round(c.total / span)}/min (justes ${c.juste}/${ref3.length} · hauteur ${c.hauteur} · décalage ${c.decalage} · ajout ${c.ajout} · suppression ${c.suppression})`;
       }
       const st = M.handStats(ar.notes, 'R', a.bpm, a.offset); row['R_' + d] = st;
       row['L_' + d] = M.handStats(ar.notes, 'L', a.bpm, a.offset);

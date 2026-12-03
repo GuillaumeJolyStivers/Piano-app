@@ -73,3 +73,49 @@ export function timeAgreement(ref, hand, from, to, step = 0.025) {
   }
   return { couverture: on / active, accord: match / active };
 }
+
+/**
+ * Retouches nécessaires pour passer de la mélodie produite (est) à la référence (ref), notes triées
+ * par début : alignement de coût minimal (Needleman-Wunsch).
+ * - juste : même classe de hauteur, début à ± tol s ;
+ * - hauteur : bon moment, mauvaise note (1 retouche : déplacer la note) ;
+ * - décalage : bonne note, début décalé de moins de `shift` s (1 retouche) ;
+ * - ajout (note de référence absente) / suppression (note en trop) : 1 retouche chacune.
+ */
+export function corrections(ref, est, tol, shift) {
+  const R = [...ref].sort((a, b) => a.time - b.time), E = [...est].sort((a, b) => a.time - b.time);
+  const n = R.length, m = E.length;
+  const cost = (r, e) => {
+    const dt = Math.abs(r.time - e.time), same = r.midi % 12 === e.midi % 12;
+    if (dt <= tol) return same ? 0 : 1;
+    if (dt <= shift && same) return 1;
+    return 3; // plus cher que supprimer + ajouter : jamais choisi
+  };
+  const W = m + 1;
+  const dp = new Float64Array((n + 1) * W), bt = new Uint8Array((n + 1) * W);
+  for (let i = 1; i <= n; i++) { dp[i * W] = i; bt[i * W] = 1; }
+  for (let j = 1; j <= m; j++) { dp[j] = j; bt[j] = 2; }
+  for (let i = 1; i <= n; i++) {
+    // fenêtre : on ne compare que des notes proches dans le temps (rapide)
+    for (let j = 1; j <= m; j++) {
+      let best = dp[(i - 1) * W + j] + 1, b = 1; // ajouter la note de référence
+      const del = dp[i * W + j - 1] + 1; if (del < best) { best = del; b = 2; } // supprimer la note produite
+      const c = Math.abs(R[i - 1].time - E[j - 1].time) <= shift ? cost(R[i - 1], E[j - 1]) : 3;
+      if (c < 3) { const sub = dp[(i - 1) * W + j - 1] + c; if (sub < best) { best = sub; b = 3; } }
+      dp[i * W + j] = best; bt[i * W + j] = b;
+    }
+  }
+  const out = { juste: 0, hauteur: 0, decalage: 0, ajout: 0, suppression: 0 };
+  for (let i = n, j = m; i > 0 || j > 0; ) {
+    const b = bt[i * W + j];
+    if (b === 1) { out.ajout++; i--; }
+    else if (b === 2) { out.suppression++; j--; }
+    else {
+      const r = R[i - 1], e = E[j - 1];
+      if (Math.abs(r.time - e.time) <= tol) { if (r.midi % 12 === e.midi % 12) out.juste++; else out.hauteur++; } else out.decalage++;
+      i--; j--;
+    }
+  }
+  out.total = out.hauteur + out.decalage + out.ajout + out.suppression;
+  return out;
+}
