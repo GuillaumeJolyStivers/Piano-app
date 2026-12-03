@@ -10,6 +10,8 @@ import { AppOutput } from './output';
 import { ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { conversionEnded, conversionStarted, releaseModels } from './models';
 import { Editor } from './editor';
+import { downloadMidi } from './midi-export';
+import { guessKeys, KEY_COUNTS, lowestFor } from './keyboards';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 
@@ -59,6 +61,11 @@ input.onStatus((s) => {
     ? `Le mode écoute et l'accompagnement sont joués par le piano (${s.outputs[0]}) avec ses propres sons`
     : 'Branche le piano en USB pour pouvoir le faire jouer';
 });
+// clavier branché ou débranché : la liste « Clavier » indique le modèle reconnu
+input.onStatus(() => queueMicrotask(() => {
+  renderKeysSelect();
+  $<HTMLInputElement>('opt-full').disabled = keyboardInfo().keys < 88;
+}));
 void input.init();
 
 // ---------------- Bibliothèque ----------------
@@ -99,6 +106,16 @@ function songCard(song: Song, removable: boolean): HTMLElement {
     openEditor(song);
   });
   card.appendChild(edit);
+
+  const dl = document.createElement('span');
+  dl.className = 'dl' + (removable ? '' : ' alone');
+  dl.title = 'Télécharger le fichier MIDI';
+  dl.textContent = '⬇';
+  dl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    downloadMidi(song);
+  });
+  card.appendChild(dl);
 
   if (removable) {
     const del = document.createElement('span');
@@ -181,7 +198,12 @@ function renderLibrary() {
   const b = $('builtin-list');
   b.replaceChildren(...BUILTIN_SONGS.map((s) => songCard(s, false)));
   const u = $('user-list');
-  u.replaceChildren(...userSongs.map((s) => songCard(s, true)));
+  // première tuile : créer un morceau (ouvre directement l'éditeur)
+  const create = document.createElement('button');
+  create.className = 'song-card create-card';
+  create.innerHTML = '<div class="create-icon">✏️</div><div class="song-title">Créer un morceau</div><div class="song-sub">Ouvre directement l\'éditeur, partition vide</div>';
+  create.addEventListener('click', () => openEditor(null));
+  u.replaceChildren(create, ...userSongs.map((s) => songCard(s, true)));
   $('user-empty').classList.toggle('hidden', userSongs.length > 0);
 }
 
@@ -706,6 +728,20 @@ function startGame() {
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
   game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, appOut, onHud, onEnd, demo);
   game.mutedTracks = new Set(loadMuted(current.id));
+  // clavier MIDI de moins de 88 touches : morceau adapté à ses touches
+  const kb = keyboardInfo();
+  if (kb.keys < 88) {
+    game.onKeyboardShift = (lo) => {
+      kbLowest.set(kb.id, lo);
+      kbCalibrated.add(kb.id);
+      try {
+        localStorage.setItem('pr.kblo.v1', JSON.stringify(Object.fromEntries(kbLowest)));
+      } catch {
+        // mémoire du navigateur indisponible : sans conséquence
+      }
+    };
+    game.setKeyboard({ keys: kb.keys, lo: kbLowest.get(kb.id) ?? lowestFor(kb.keys), calibrate: !kbCalibrated.has(kb.id) });
+  }
   renderTracksMenu();
   $('listen-btn').textContent = demo ? '🎹 Jouer moi-même' : '▶ Écouter le morceau';
   $('listen-btn').classList.toggle('primary', demo);
@@ -728,7 +764,9 @@ function onHud(h: HudState) {
   $('locate-banner').classList.toggle('hidden', h.phase !== 'locate');
   if (h.locate) {
     const l = h.locate;
-    $('locate-step').textContent = l.total > 1 ? `Repérage ${l.step}/${l.total}` : 'Repérage';
+    $('locate-cal').classList.toggle('hidden', l.which !== 'calibrate');
+    $('locate-normal').classList.toggle('hidden', l.which === 'calibrate');
+    $('locate-step').textContent = l.which === 'calibrate' ? 'Clavier' : l.total > 1 ? `Repérage ${l.step}/${l.total}` : 'Repérage';
     $('locate-which').textContent = l.which === 'unique' ? 'utilisée' : l.which;
     $('locate-name').textContent = l.name;
     $('locate-where').textContent = `(${l.where})`;
@@ -841,6 +879,44 @@ $('tracks-all').addEventListener('click', () => (current?.tracks ?? []).forEach(
 $('tracks-none').addEventListener('click', () => (current?.tracks ?? []).forEach((_, i) => setTrackMuted(i, true)));
 $<HTMLInputElement>('opt-midisounds').addEventListener('change', (e) => updateSettings({ midiSounds: (e.target as HTMLInputElement).checked }));
 
+// ---------- Clavier MIDI : nombre de touches ----------
+/** Note la plus grave envoyée par chaque clavier (apprise), et claviers vérifiés pendant cette visite */
+const kbLowest = new Map<string, number>(
+  (() => {
+    try {
+      return Object.entries(JSON.parse(localStorage.getItem('pr.kblo.v1') ?? '{}') as Record<string, number>);
+    } catch {
+      return [];
+    }
+  })(),
+);
+const kbCalibrated = new Set<string>();
+
+function keyboardInfo(): { id: string; keys: number; name: string; detected: boolean } {
+  const name = input.status.devices[0] ?? '';
+  const guessed = name ? guessKeys(name) : null;
+  const keys = settings.keys === 'auto' ? guessed ?? 88 : settings.keys;
+  return { id: `${name}|${keys}`, keys, name, detected: guessed !== null };
+}
+
+function renderKeysSelect() {
+  const sel = $<HTMLSelectElement>('opt-keys');
+  const kb = keyboardInfo();
+  const auto = settings.keys === 'auto' ? kb.keys : guessKeys(input.status.devices[0] ?? '') ?? 88;
+  const autoLabel = input.status.devices[0]
+    ? `Automatique (${input.status.devices[0]} · ${auto} touches)`
+    : 'Automatique (88 touches)';
+  sel.replaceChildren(
+    ...[['auto', autoLabel] as [string, string], ...KEY_COUNTS.map((k) => [String(k), `${k} touches`] as [string, string])].map(([v, l]) => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = l;
+      return o;
+    }),
+  );
+  sel.value = String(settings.keys);
+}
+
 function syncControls() {
   const hands = new Set(current?.notes.map((n) => n.hand) ?? []);
   document.querySelectorAll<HTMLButtonElement>('#hands-seg button').forEach((b) => {
@@ -857,8 +933,8 @@ function syncControls() {
   $<HTMLInputElement>('opt-fingers').checked = settings.fingers;
   $<HTMLInputElement>('opt-full').checked = settings.keyboard === 'full';
   $<HTMLInputElement>('opt-locate').checked = settings.locate;
-  $<HTMLInputElement>('opt-anyoctave').checked = settings.anyOctave;
-  $<HTMLInputElement>('opt-locate').disabled = settings.anyOctave;
+  renderKeysSelect();
+  $<HTMLInputElement>('opt-full').disabled = keyboardInfo().keys < 88;
   $<HTMLInputElement>('opt-speed').value = String(settings.speed);
   $('speed-val').textContent = `${Math.round(settings.speed * 100)}%`;
 }
@@ -911,7 +987,10 @@ $<HTMLInputElement>('opt-full').addEventListener('change', (e) =>
   updateSettings({ keyboard: (e.target as HTMLInputElement).checked ? 'full' : 'fit' }, true),
 );
 $<HTMLInputElement>('opt-locate').addEventListener('change', (e) => updateSettings({ locate: (e.target as HTMLInputElement).checked }, true));
-$<HTMLInputElement>('opt-anyoctave').addEventListener('change', (e) => updateSettings({ anyOctave: (e.target as HTMLInputElement).checked }, true));
+$<HTMLSelectElement>('opt-keys').addEventListener('change', (e) => {
+  const v = (e.target as HTMLSelectElement).value;
+  updateSettings({ keys: v === 'auto' ? 'auto' : Number(v) }, true);
+});
 $('locate-skip').addEventListener('click', () => game?.skipLocate());
 $<HTMLInputElement>('opt-speed').addEventListener('input', (e) => updateSettings({ speed: Number((e.target as HTMLInputElement).value) }));
 

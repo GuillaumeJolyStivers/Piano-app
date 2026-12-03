@@ -259,6 +259,13 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
   position: absolute; top: 10px; right: 40px; color: var(--muted); padding: 2px 6px; border-radius: 6px;
 }
 .song-card .edit.alone { right: 12px; }
+.song-card .dl {
+  position: absolute; top: 10px; right: 68px; color: var(--muted); padding: 2px 6px; border-radius: 6px;
+}
+.song-card .dl.alone { right: 40px; }
+.song-card .dl:hover { color: var(--text); background: rgba(108,124,255,.18); }
+.create-card { border-style: dashed; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; }
+.create-card .create-icon { font-size: 30px; }
 .song-card .edit:hover { color: var(--text); background: rgba(108,124,255,.18); }
 
 /* ---------- Apprentissage ---------- */

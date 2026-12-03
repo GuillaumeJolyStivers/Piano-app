@@ -1,0 +1,67 @@
+/**
+ * Export d'un morceau en fichier MIDI (.mid) : main droite, main gauche et pistes d'accompagnement
+ * (avec leur instrument General MIDI, la batterie sur le canal 10). Lisible par GarageBand,
+ * MuseScore, un piano numérique…
+ */
+import { Midi } from '@tonejs/midi';
+import type { TrackSound } from './synth';
+import type { Song } from './types';
+
+/** Instrument General MIDI le plus proche de chaque sonorité de l'app */
+const PROGRAM: Record<Exclude<TrackSound, 'drums'>, number> = {
+  grand: 0, snes: 0, epiano: 4, harpsichord: 6, guitar: 24, harp: 46, musicbox: 10, marimba: 12,
+  strings: 48, flute: 73, organ: 16, lead: 81, pad: 89, retro: 80, opn26k: 81, opna86: 81, bass: 33, brass: 61,
+};
+
+export function songToMidi(song: Song): Uint8Array {
+  const midi = new Midi();
+  midi.name = song.title;
+  midi.header.setTempo(song.bpm);
+  midi.header.timeSignatures.push({ ticks: 0, timeSignature: [song.beatsPerBar || 4, 4] });
+  midi.header.update();
+  let channel = 0;
+  const nextChannel = () => {
+    const c = channel++;
+    return c === 9 ? channel++ : c; // le canal 10 (indice 9) est réservé à la batterie
+  };
+  for (const [hand, name] of [['R', 'Main droite'], ['L', 'Main gauche']] as const) {
+    const notes = song.notes.filter((n) => n.hand === hand);
+    if (!notes.length) continue;
+    const t = midi.addTrack();
+    t.name = name;
+    t.channel = nextChannel();
+    t.instrument.number = 0;
+    for (const n of notes) t.addNote({ midi: n.midi, time: n.time, duration: Math.max(0.03, n.dur), velocity: 0.8 });
+  }
+  const backing = song.backing ?? [];
+  if (backing.length) {
+    const tracks = song.tracks?.length ? song.tracks : [{ name: 'Accompagnement', sound: 'grand' as TrackSound }];
+    tracks.forEach((info, i) => {
+      const notes = backing.filter((b) => (song.tracks?.length ? b.tr === i : true));
+      if (!notes.length) return;
+      const t = midi.addTrack();
+      t.name = info.name;
+      if (info.sound === 'drums') {
+        t.channel = 9;
+      } else {
+        t.channel = nextChannel();
+        t.instrument.number = PROGRAM[info.sound] ?? 0;
+      }
+      for (const n of notes) t.addNote({ midi: n.midi, time: n.time, duration: Math.max(0.03, n.dur), velocity: Math.min(1, (n.vel ?? 70) / 127) });
+    });
+  }
+  return midi.toArray();
+}
+
+/** Télécharge le morceau en .mid */
+export function downloadMidi(song: Song) {
+  const blob = new Blob([songToMidi(song).slice().buffer as ArrayBuffer], { type: 'audio/midi' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${song.title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'morceau'}.mid`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

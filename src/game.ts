@@ -7,6 +7,8 @@ import type { BackingNote, Note, Settings, Song } from './types';
 type NoteState = 'pending' | 'hit' | 'missed' | 'auto';
 
 interface GNote extends Note {
+  /** Note d'origine du morceau (midi peut être ramené dans les touches d'un petit clavier) */
+  orig: number;
   state: NoteState;
   played: boolean; // pour l'accompagnement auto
   judge?: 'perfect' | 'good';
@@ -42,7 +44,8 @@ export type Phase = 'locate' | 'ready' | 'playing';
 export interface LocateInfo {
   step: number;
   total: number;
-  which: 'grave' | 'aiguë' | 'unique';
+  /** calibrate : trouver la touche la plus à gauche du clavier MIDI */
+  which: 'grave' | 'aiguë' | 'unique' | 'calibrate';
   name: string;
   where: string;
   hint?: string;
@@ -76,8 +79,12 @@ export class Game {
   private lastBacking = new Map<string, number>();
   /** Pistes d'accompagnement coupées (indices dans song.tracks) */
   mutedTracks = new Set<number>();
-  /** Petit clavier : touche réellement enfoncée → touche montrée à l'écran */
-  private shownAs = new Map<number, number>();
+  /** Petit clavier : nombre de touches et note la plus grave (suit les boutons d'octave) */
+  private kb: { keys: number; lo: number } | null = null;
+  /** Attente de la touche la plus à gauche du clavier (calibrage) */
+  private calibrating = false;
+  /** Le clavier a été calibré ou a changé d'octave : note la plus grave */
+  onKeyboardShift: (lo: number) => void = () => {};
   private wasWaiting = false;
   private lastHud = 0;
   private pressed = new Map<number, 'ok' | 'bad' | 'neutral'>();
@@ -117,6 +124,7 @@ export class Game {
   ) {
     this.notes = song.notes.map((n) => ({
       ...n,
+      orig: n.midi,
       state: !demo && this.isMine(n) ? 'pending' : 'auto',
       played: false,
     }));
@@ -180,18 +188,56 @@ export class Game {
   // ---------- Clavier affiché ----------
 
   /** Repérage : on fait trouver la note la plus grave puis la plus aiguë du morceau. */
-  /** Même note, dans l'octave la plus proche de la prochaine note à jouer */
-  private nearestOctave(midi: number): number {
-    const next = this.notes.find((n) => n.state === 'pending');
-    if (!next) return midi;
-    return midi + 12 * Math.round((next.midi - midi) / 12);
+  // ---------- Petit clavier MIDI ----------
+
+  /** Clavier de moins de 88 touches : notes ramenées dans ses touches, et zone affichée = clavier */
+  setKeyboard(kb: { keys: number; lo: number; calibrate: boolean } | null) {
+    if (!kb || kb.keys >= 88) return;
+    this.kb = { keys: kb.keys, lo: kb.lo };
+    this.applyKeyboard();
+    // deux notes devenues identiques (octaves repliées) : une seule à jouer
+    const seen = new Set<string>();
+    this.notes = this.notes.filter((n) => {
+      const k = `${n.midi}:${n.hand}:${Math.round(n.time * 30)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (kb.calibrate && !this.demo) {
+      this.calibrating = true;
+      this.phase = 'locate';
+    } else if (!this.demo) this.setupLocate();
+    this.emitHud();
+  }
+
+  /** Replie les notes dans les touches du clavier : même décalage d'octave pour tout le morceau
+   * (celui qui garde le plus de notes telles quelles), puis les notes qui dépassent encore sont
+   * ramenées d'une octave. */
+  private applyKeyboard() {
+    if (!this.kb) return;
+    const lo = this.kb.lo;
+    const hi = lo + this.kb.keys - 1;
+    let bestK = 0;
+    let bestIn = -1;
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+      let c = 0;
+      for (const n of this.notes) if (n.orig + 12 * k >= lo && n.orig + 12 * k <= hi) c++;
+      if (c > bestIn) { bestIn = c; bestK = k; }
+    }
+    for (const n of this.notes) {
+      let m = n.orig + 12 * bestK;
+      while (m < lo) m += 12;
+      while (m > hi) m -= 12;
+      n.midi = m;
+    }
+    this.computeRange();
+    if (this.phase === 'locate' && !this.calibrating) this.setupLocate();
   }
 
   private setupLocate() {
     const mine = this.notes.filter((n) => n.state === 'pending');
     const pool = mine.length ? mine : this.notes;
-    // petit clavier : les notes extrêmes du morceau ne sont souvent pas sur le clavier
-    if (!this.settings.locate || this.settings.anyOctave || !pool.length) return;
+    if (!this.settings.locate || !pool.length) return;
     const lo = Math.min(...pool.map((n) => n.midi));
     const hi = Math.max(...pool.map((n) => n.midi));
     this.locateTargets = lo === hi ? [lo] : [lo, hi];
@@ -202,6 +248,7 @@ export class Game {
   skipLocate() {
     if (this.phase !== 'locate') return;
     this.phase = 'ready';
+    this.calibrating = false;
     this.locateHint = null;
     this.emitHud();
   }
@@ -233,6 +280,14 @@ export class Game {
   }
 
   private computeRange() {
+    if (this.kb) {
+      // petit clavier : on montre exactement ses touches
+      this.lo = this.kb.lo;
+      this.hi = this.kb.lo + this.kb.keys - 1;
+      this.whiteKeys = [];
+      for (let m = this.lo; m <= this.hi; m++) if (!isBlack(m)) this.whiteKeys.push(m);
+      return;
+    }
     if (this.settings.keyboard === 'full') {
       this.lo = 21;
       this.hi = 108;
@@ -281,9 +336,26 @@ export class Game {
       else this.synth.noteOff(midi);
     }
     if (!on) {
-      this.pressed.delete(this.shownAs.get(midi) ?? midi);
-      this.shownAs.delete(midi);
+      this.pressed.delete(midi);
       return;
+    }
+    if (this.calibrating) {
+      // touche la plus à gauche du clavier : on sait maintenant quelles notes il envoie
+      this.calibrating = false;
+      this.kb!.lo = midi;
+      this.phase = 'ready';
+      this.applyKeyboard();
+      this.setupLocate();
+      this.onKeyboardShift(midi);
+      this.pressed.set(midi, 'ok');
+      this.emitHud();
+      return;
+    }
+    if (this.kb && (midi < this.kb.lo || midi > this.kb.lo + this.kb.keys - 1)) {
+      // note hors de la zone : la joueuse a changé d'octave sur son clavier, l'écran suit
+      this.kb.lo += 12 * (midi < this.kb.lo ? -Math.ceil((this.kb.lo - midi) / 12) : Math.ceil((midi - (this.kb.lo + this.kb.keys - 1)) / 12));
+      this.applyKeyboard();
+      this.onKeyboardShift(this.kb.lo);
     }
     if (this.phase === 'locate') {
       this.handleLocate(midi);
@@ -300,10 +372,9 @@ export class Game {
     }
 
     const speed = this.settings.speed;
-    const anyOct = this.settings.anyOctave;
     let best: GNote | null = null;
     for (const n of this.notes) {
-      if (n.state !== 'pending' || (anyOct ? n.midi % 12 !== midi % 12 : n.midi !== midi)) continue;
+      if (n.state !== 'pending' || n.midi !== midi) continue;
       const ahead = n.time - this.t; // >0 : la note n'est pas encore arrivée
       if (ahead > EARLY * speed) break; // notes triées : inutile d'aller plus loin
       if (!this.settings.wait && -ahead > GOOD * speed) continue;
@@ -311,13 +382,6 @@ export class Game {
       break;
     }
 
-    if (anyOct) {
-      // petit clavier : la touche est montrée dans l'octave du morceau (celle de la note visée, ou
-      // la plus proche de la prochaine note à jouer)
-      const shown = best ? best.midi : this.nearestOctave(midi);
-      this.shownAs.set(midi, shown);
-      midi = shown;
-    }
     if (!best) {
       this.wrong++;
       this.combo = 0;
@@ -388,7 +452,7 @@ export class Game {
     while (this.autoPtr < this.notes.length && this.notes[this.autoPtr].time <= nt) {
       const n = this.notes[this.autoPtr++];
       if (n.state === 'auto' && !n.played && (this.demo || this.settings.accompaniment)) {
-        this.out.noteOn(n.midi, this.demo ? 80 : 70, n.dur / this.settings.speed);
+        this.out.noteOn(n.orig, this.demo ? 80 : 70, n.dur / this.settings.speed);
       }
       n.played = true;
     }
@@ -458,6 +522,7 @@ export class Game {
 
   private locateInfo(): LocateInfo | undefined {
     if (this.phase !== 'locate') return undefined;
+    if (this.calibrating) return { step: 1, total: 1, which: 'calibrate', name: '', where: '' };
     const target = this.locateTargets[this.locateStep];
     const d = describe(target);
     const total = this.locateTargets.length;
@@ -812,7 +877,7 @@ export class Game {
     ctx.font = '500 11px system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('Ton piano (88 touches) · cadre bleu = zone affichée', x0, y0 + h + 3);
+    ctx.fillText(this.kb ? `Ton clavier (${this.kb.keys} touches) · cadre bleu = sa place sur un piano de 88 touches` : 'Ton piano (88 touches) · cadre bleu = zone affichée', x0, y0 + h + 3);
   }
 }
 
