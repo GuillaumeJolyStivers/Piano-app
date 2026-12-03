@@ -6,7 +6,7 @@
 import type { InputManager } from './input';
 import { frName, isBlack, octave } from './notes';
 import { loadCustomSounds, saveCustomSounds, type CustomSound } from './storage';
-import { DEFAULT_PATCH, PATCH_PRESETS, setCustomSounds, setEditingPatch, type Patch, type SoundId, type Synth } from './synth';
+import { DEFAULT_PATCH, PATCH_PRESETS, setCustomSounds, setEditingPatch, WAVETABLES, wavetableFrames, WT_FRAMES, type Patch, type SoundId, type Synth } from './synth';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -29,7 +29,23 @@ const semi = (v: number) => `${v > 0 ? '+' : ''}${v} demi-ton${Math.abs(v) > 1 ?
 const oct = (v: number) => (v ? `${v > 0 ? '+' : ''}${v} octave${Math.abs(v) > 1 ? 's' : ''}` : 'normale');
 
 /** Réglages présentés, par familles */
-const GROUPS: { title: string; params: Param[] }[] = [
+const GROUPS: { title: string; params: Param[]; wavetable?: boolean }[] = [
+  {
+    title: 'Table d’ondes (morphing)',
+    wavetable: true,
+    params: [
+      { key: 'wt', label: 'Table', type: 'select', options: [['none', 'Aucune (ondes classiques)'], ...WAVETABLES.map((w) => [w.id, w.label] as [string, string])], hint: 'Une suite de 8 ondes : la position glisse de l’une à l’autre, le son se transforme' },
+      { key: 'wtPos', label: 'Position', type: 'range', min: 0, max: 1, step: 0.01, fmt: (v) => `onde ${(1 + v * (WT_FRAMES - 1)).toFixed(1).replace('.', ',')}` },
+      { key: 'wtLevel', label: 'Volume', type: 'range', min: 0, max: 1, step: 0.05, fmt: pct },
+      { key: 'wtOct', label: 'Octave', type: 'range', min: -2, max: 2, step: 1, fmt: oct },
+      { key: 'wtWarp', label: 'Déformation', type: 'select', options: [['none', 'Aucune'], ['sync', 'Synchro (plus aigu, mordant)'], ['fold', 'Pliage (grésillant)'], ['bend', 'Courbure (asymétrique)']] },
+      { key: 'wtWarpAmt', label: 'Intensité de la déformation', type: 'range', min: 0, max: 1, step: 0.05, fmt: pct },
+      { key: 'wtEnv', label: 'Glissement à l’attaque', type: 'range', min: -1, max: 1, step: 0.05, fmt: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v * 100)} %` : 'aucun'), hint: 'La position avance (ou recule) pendant que la note commence : le son se transforme' },
+      { key: 'wtEnvTime', label: 'Durée du glissement', type: 'range', min: 0.02, max: 4, step: 0.02, fmt: sec },
+      { key: 'wtLfo', label: 'Balancement (LFO)', type: 'range', min: 0, max: 1, step: 0.05, fmt: (v) => (v ? pct(v) : 'aucun'), hint: 'La position va et vient sans cesse : le son respire ou grogne' },
+      { key: 'wtLfoRate', label: 'Vitesse du balancement', type: 'range', min: 0.05, max: 12, step: 0.05, fmt: (v) => `${v.toFixed(2).replace('.', ',')} Hz` },
+    ],
+  },
   {
     title: 'Ondes',
     params: [
@@ -121,6 +137,8 @@ export class SoundEditor {
     this.buildPanels();
     this.buildKeys();
     this.bind();
+    this.bindDraw();
+    window.addEventListener('resize', () => this.active && (this.drawWavetable(), this.drawPad()));
   }
 
   /** Les sons enregistrés (pour les menus) */
@@ -166,8 +184,13 @@ export class SoundEditor {
     this.syncStatus();
   }
 
-  private set(key: keyof Patch, value: number | string) {
-    (this.patch as unknown as Record<string, number | string>)[key] = value;
+  private set(key: keyof Patch, value: number | string | number[]) {
+    // première table choisie : l'onde classique est coupée, pour bien entendre la table
+    if (key === 'wt' && value !== 'none' && this.patch.wt === 'none' && this.patch.level1 > 0) {
+      this.patch.level1 = 0;
+      this.deps.toast('L’onde classique est coupée pour bien entendre la table (réglage « Volume de l’onde »).');
+    }
+    (this.patch as unknown as Record<string, number | string | number[]>)[key] = value;
     setEditingPatch({ ...this.patch });
     this.dirty = true;
     this.syncInputs();
@@ -214,6 +237,26 @@ export class SoundEditor {
           }
           fs.append(row);
         }
+        if (g.wavetable) {
+          // table d'ondes : réglages à gauche, ondes en relief et pavé de dessin à droite
+          fs.classList.add('wide');
+          const left = document.createElement('div');
+          left.className = 'snd-wt-params';
+          left.append(...[...fs.querySelectorAll('.snd-row')]);
+          const right = document.createElement('div');
+          right.className = 'snd-wt-visual';
+          right.innerHTML = `<canvas id="snd-wt-view" title="Les 8 ondes de la table ; en couleur, l'onde jouée à la position choisie"></canvas>
+            <div id="snd-wt-drawbox" class="hidden">
+              <canvas id="snd-wt-draw" title="Dessine une période de l'onde à la souris (ou au doigt)"></canvas>
+              <div class="snd-wt-tools">
+                <button type="button" class="btn small" data-draw="sine">Sinus</button>
+                <button type="button" class="btn small" data-draw="saw">Dent de scie</button>
+                <button type="button" class="btn small" data-draw="smooth">Lisser</button>
+                <button type="button" class="btn small" data-draw="random">Au hasard</button>
+              </div>
+            </div>`;
+          fs.append(left, right);
+        }
         return fs;
       }),
     );
@@ -236,6 +279,162 @@ export class SoundEditor {
     dim(['fdecay'], this.patch.fenv <= 0);
     dim(['vibRate', 'vibDelay'], this.patch.vibDepth <= 0);
     dim(['dropTime'], !this.patch.drop);
+    const noWt = this.patch.wt === 'none';
+    dim(['wtPos', 'wtLevel', 'wtOct', 'wtWarp', 'wtWarpAmt', 'wtEnv', 'wtEnvTime', 'wtLfo', 'wtLfoRate'], noWt);
+    if (!noWt) {
+      dim(['wtWarpAmt'], this.patch.wtWarp === 'none');
+      dim(['wtEnvTime'], !this.patch.wtEnv);
+      dim(['wtLfoRate'], !this.patch.wtLfo);
+    }
+    $('snd-wt-drawbox').classList.toggle('hidden', this.patch.wt !== 'drawn');
+    this.drawWavetable();
+    this.drawPad();
+  }
+
+  // ------------------------------------------------------------------ table d'ondes : affichage et dessin
+
+  private draft: number[] | null = null;
+
+  /** Les 8 ondes de la table en relief, l'onde de la position mise en évidence */
+  private drawWavetable() {
+    const c = $<HTMLCanvasElement>('snd-wt-view');
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0e1d';
+    ctx.fillRect(0, 0, W, H);
+    if (this.patch.wt === 'none') {
+      ctx.fillStyle = '#5b6185';
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Choisis une table pour voir ses ondes', W / 2, H / 2);
+      return;
+    }
+    const frames = wavetableFrames({ ...this.patch, wtDraw: this.draft ?? this.patch.wtDraw });
+    const K = frames.length;
+    // chaque onde un peu plus haut et plus à droite que la précédente : effet de relief
+    const dx = W * 0.035;
+    const dy = H * 0.07;
+    const w = W - dx * (K - 1) - 16;
+    const amp = H * 0.18;
+    const pos = this.patch.wtPos * (K - 1);
+    const line = (f: number[], k: number, color: string, width: number) => {
+      const x0 = 8 + dx * k;
+      const y0 = H - amp - 8 - dy * k;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (let j = 0; j <= 128; j++) {
+        const v = f[Math.floor((j / 128) * (f.length - 1))];
+        const x = x0 + (j / 128) * w;
+        const y = y0 - v * amp;
+        if (j) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+    };
+    for (let k = K - 1; k >= 0; k--) line(frames[k], k, `rgba(154,161,199,${0.18 + 0.05 * (K - k)})`, 1);
+    // onde jouée : mélange des deux ondes voisines
+    const a = Math.floor(pos);
+    const b = Math.min(K - 1, a + 1);
+    const t = pos - a;
+    const cur = frames[a].map((v, j) => v * (1 - t) + frames[b][j] * t);
+    line(cur, pos, '#8f9bff', 2.5);
+  }
+
+  /** Pavé de dessin de l'onde (table « Dessinée ») */
+  private drawPad() {
+    if (this.patch.wt !== 'drawn') return;
+    const c = $<HTMLCanvasElement>('snd-wt-draw');
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0e1d';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath();
+    ctx.moveTo(0, H / 2);
+    ctx.lineTo(W, H / 2);
+    ctx.stroke();
+    const d = this.draft ?? this.patch.wtDraw;
+    ctx.fillStyle = 'rgba(108,124,255,0.35)';
+    const bw = W / d.length;
+    d.forEach((v, i) => ctx.fillRect(i * bw, H / 2, bw - 1, -v * (H / 2 - 4)));
+    ctx.strokeStyle = '#8f9bff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    d.forEach((v, i) => {
+      const x = (i + 0.5) * bw;
+      const y = H / 2 - v * (H / 2 - 4);
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  private bindDraw() {
+    const c = $<HTMLCanvasElement>('snd-wt-draw');
+    let last: number | null = null;
+    const at = (e: PointerEvent) => {
+      const r = c.getBoundingClientRect();
+      const i = Math.max(0, Math.min(63, Math.floor(((e.clientX - r.left) / r.width) * 64)));
+      const v = Math.max(-1, Math.min(1, 1 - ((e.clientY - r.top) / r.height) * 2));
+      return { i, v: Math.round(v * 1000) / 1000 };
+    };
+    const paint = (e: PointerEvent) => {
+      const d = (this.draft ??= [...this.patch.wtDraw]);
+      const { i, v } = at(e);
+      // on relie au point précédent : pas de trou si la souris va vite
+      const from = last ?? i;
+      for (let k = Math.min(from, i); k <= Math.max(from, i); k++) d[k] = v;
+      last = i;
+      this.drawPad();
+      this.drawWavetable();
+    };
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId);
+      last = null;
+      paint(e);
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (this.draft) paint(e);
+    });
+    const end = () => {
+      if (!this.draft) return;
+      const d = this.draft;
+      this.draft = null;
+      last = null;
+      this.set('wtDraw', d);
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    $('snd-wt-drawbox').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-draw]');
+      if (!b) return;
+      const cur = this.patch.wtDraw;
+      const r3 = (x: number) => Math.round(x * 1000) / 1000;
+      const shapes: Record<string, () => number[]> = {
+        sine: () => cur.map((_, i) => r3(Math.sin((2 * Math.PI * i) / 64))),
+        saw: () => cur.map((_, i) => r3(1 - (2 * i) / 63)),
+        smooth: () => cur.map((_, i) => r3((cur[(i + 63) % 64] + 2 * cur[i] + cur[(i + 1) % 64]) / 4)),
+        random: () => {
+          let v = 0;
+          return cur.map(() => r3((v = Math.max(-1, Math.min(1, v + (Math.random() - 0.5) * 0.6)))));
+        },
+      };
+      this.set('wtDraw', shapes[b.dataset.draw!]());
+      this.demo();
+    });
   }
 
   private syncStatus() {

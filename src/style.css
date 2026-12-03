@@ -361,3 +361,11 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
   .snd-side { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .snd-panels { overflow: visible; }
 }
+
+.snd-group.wide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(280px, 1fr) minmax(260px, 1.2fr); gap: 4px 20px; }
+.snd-group.wide legend { grid-column: 1 / -1; }
+.snd-wt-visual { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+#snd-wt-view { width: 100%; height: 190px; border-radius: 8px; display: block; }
+#snd-wt-draw { width: 100%; height: 110px; border-radius: 8px; display: block; cursor: crosshair; touch-action: none; border: 1px dashed var(--line); }
+.snd-wt-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+@media (max-width: 760px) { .snd-group.wide { grid-template-columns: 1fr; } }

@@ -41,10 +41,13 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
     façon PC-98 (cartes 26K / YM2203 et 86 / YM2608 OPNA).
   Elles servent à l'accompagnement et, si on le souhaite, aux notes jouées (en baissant le volume du piano).
 - **Éditeur de sons** (« 🎛 Créer un son », depuis l'accueil, le jeu ou l'éditeur de morceaux) : créer ses
-  propres sonorités avec des réglages simples, rangés par familles — ondes (forme, octave, épaisseur en
+  propres sonorités avec des réglages simples, rangés par familles — **table d'ondes** (morphing entre
+  8 ondes : analogique, harmoniques, voix/voyelles, largeur d'impulsion, métallique, numérique, balayage, ou
+  une onde **dessinée à la souris** ; position, déformation synchro/pliage/courbure, glissement de la
+  position à l'attaque et balancement par LFO ; ondes affichées en relief), ondes (forme, octave, épaisseur en
   voix superposées, deuxième onde, sous-octave, souffle), métal (FM), filtre (brillance, résonance,
   ouverture à l'attaque), enveloppe (attaque, déclin, maintien, relâchement), mouvement (vibrato,
-  glissement façon laser), effets (chorus, écho, réverbération, son de puce, volume). Neuf modèles pour
+  glissement façon laser), effets (chorus, écho, réverbération, son de puce, volume). Treize modèles pour
   démarrer et un bouton « Surprise ! ». On écoute en direct au piano ou sur le clavier à l'écran, avec
   l'onde dessinée en temps réel. Les sons enregistrés apparaissent dans « Mes sons », partout où l'on
   choisit un son (jeu, feuilles, export audio), et sont gardés dans le navigateur.

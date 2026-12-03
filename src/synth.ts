@@ -101,6 +101,156 @@ export interface Patch {
   /** résolution de sortie : 16 = propre, moins = son de puce granuleux */
   bits: number;
   volume: number;
+  /** table d'ondes (morphing) : « none » ou une table de WAVETABLES */
+  wt: string;
+  /** position dans la table (0..1), octave, volume */
+  wtPos: number;
+  wtOct: number;
+  wtLevel: number;
+  /** déformation des ondes de la table et son intensité */
+  wtWarp: 'none' | 'sync' | 'fold' | 'bend';
+  wtWarpAmt: number;
+  /** la position bouge à l'attaque (de -1 à 1) en tant de secondes */
+  wtEnv: number;
+  wtEnvTime: number;
+  /** la position oscille (ampleur 0..1, vitesse en Hz) */
+  wtLfo: number;
+  wtLfoRate: number;
+  /** onde dessinée (64 valeurs de -1 à 1) pour la table « Dessinée » */
+  wtDraw: number[];
+}
+
+/** Tables d'ondes : chacune a 8 ondes, la position glisse de l'une à l'autre */
+export const WAVETABLES: { id: string; label: string }[] = [
+  { id: 'analog', label: 'Analogique (sinus → carré)' },
+  { id: 'harm', label: 'Harmoniques (de plus en plus riche)' },
+  { id: 'formant', label: 'Voix (a, è, é, i, u, ou, o)' },
+  { id: 'pwm', label: 'Largeur d’impulsion' },
+  { id: 'metal', label: 'Métallique (FM)' },
+  { id: 'digital', label: 'Numérique (marches)' },
+  { id: 'sweep', label: 'Balayage (sombre → brillant)' },
+  { id: 'drawn', label: 'Dessinée (à la souris)' },
+];
+export const WT_FRAMES = 8;
+const WT_N = 256;
+
+const sineDraw = () => Array.from({ length: 64 }, (_, i) => Math.round(Math.sin((2 * Math.PI * i) / 64) * 1000) / 1000);
+
+/** Onde d'une période (WT_N valeurs) à partir de ses harmoniques (amplitudes des sinus) */
+function fromHarmonics(amps: number[]): number[] {
+  const out = new Array(WT_N).fill(0);
+  amps.forEach((a, k) => {
+    if (!a) return;
+    for (let j = 0; j < WT_N; j++) out[j] += a * Math.sin((2 * Math.PI * (k + 1) * j) / WT_N);
+  });
+  return normalize(out);
+}
+
+function normalize(x: number[]): number[] {
+  const mean = x.reduce((a, b) => a + b, 0) / x.length;
+  const y = x.map((v) => v - mean);
+  const peak = Math.max(1e-9, ...y.map(Math.abs));
+  return y.map((v) => v / peak);
+}
+
+/** Les 8 ondes d'une table, avant déformation */
+function tableFrames(id: string, drawn: number[]): number[][] {
+  const ph = (j: number) => j / WT_N; // phase 0..1
+  const make = (f: (x: number) => number) => normalize(Array.from({ length: WT_N }, (_, j) => f(ph(j))));
+  const sine = (x: number) => Math.sin(2 * Math.PI * x);
+  const tri = (x: number) => 1 - 4 * Math.abs(((x + 0.25) % 1) - 0.5);
+  const saw = (x: number) => 2 * ((x + 0.5) % 1) - 1;
+  const pulse = (d: number) => (x: number) => (x < d ? 1 : -1);
+  switch (id) {
+    case 'analog':
+      return [sine, tri, (x: number) => (tri(x) + saw(x)) / 2, saw, (x: number) => (saw(x) + pulse(0.5)(x)) / 2, pulse(0.5), pulse(0.3), pulse(0.15)].map(make);
+    case 'harm':
+      return [1, 2, 3, 5, 8, 13, 21, 34].map((m) => fromHarmonics(Array.from({ length: m }, (_, k) => 1 / (k + 1))));
+    case 'pwm':
+      return [0.5, 0.42, 0.34, 0.27, 0.2, 0.14, 0.09, 0.05].map((d) => make(pulse(d)));
+    case 'metal':
+      return [0, 0.6, 1.2, 1.9, 2.6, 3.4, 4.3, 5.3].map((I) => make((x) => Math.sin(2 * Math.PI * x + I * Math.sin(2 * Math.PI * 3 * x))));
+    case 'digital':
+      return [64, 12, 8, 6, 4, 3, 2, 2].map((lv, k) =>
+        make((x) => {
+          const v = Math.round(sine(x) * lv) / lv;
+          return k === 7 ? Math.sign(Math.sin(2 * Math.PI * x * 3)) * 0.5 + v * 0.5 : v;
+        }),
+      );
+    case 'sweep':
+      return [2, 4, 7, 11, 17, 26, 40, 60].map((m) => fromHarmonics(Array.from({ length: 60 }, (_, k) => (k + 1 <= m ? 1 / (k + 1) : 0) * Math.exp(-(k + 1) / m))));
+    case 'formant': {
+      // voyelles : deux résonances (formants) appliquées aux harmoniques d'une voix de 220 Hz
+      const vowels: [number, number][] = [[800, 1200], [600, 1750], [400, 2100], [280, 2300], [280, 1700], [320, 750], [450, 850], [650, 1050]];
+      return vowels.map(([f1, f2]) =>
+        fromHarmonics(
+          Array.from({ length: 50 }, (_, k) => {
+            const fr = (k + 1) * 220;
+            const res = (f: number, bw: number) => Math.exp(-(((fr - f) / bw) ** 2));
+            return (1 / Math.sqrt(k + 1)) * (0.15 + res(f1, 120) + 0.7 * res(f2, 180));
+          }),
+        ),
+      );
+    }
+    case 'drawn': {
+      // onde dessinée, de plus en plus détaillée : du sinus qui lui ressemble à l'onde telle quelle
+      const d = drawn.length ? drawn : sineDraw();
+      const raw = Array.from({ length: WT_N }, (_, j) => {
+        const x = (j / WT_N) * d.length;
+        const i = Math.floor(x);
+        return d[i % d.length] + (d[(i + 1) % d.length] - d[i % d.length]) * (x - i);
+      });
+      const H = 64;
+      const a: number[] = [];
+      const b: number[] = [];
+      for (let k = 1; k <= H; k++) {
+        let sa = 0;
+        let sb = 0;
+        for (let j = 0; j < WT_N; j++) {
+          sa += raw[j] * Math.sin((2 * Math.PI * k * j) / WT_N);
+          sb += raw[j] * Math.cos((2 * Math.PI * k * j) / WT_N);
+        }
+        a.push((2 * sa) / WT_N);
+        b.push((2 * sb) / WT_N);
+      }
+      return [1, 2, 3, 5, 8, 14, 24, 64].map((m) =>
+        normalize(
+          Array.from({ length: WT_N }, (_, j) => {
+            let v = 0;
+            for (let k = 1; k <= m; k++) v += a[k - 1] * Math.sin((2 * Math.PI * k * j) / WT_N) + b[k - 1] * Math.cos((2 * Math.PI * k * j) / WT_N);
+            return v;
+          }),
+        ),
+      );
+    }
+    default:
+      return Array.from({ length: WT_FRAMES }, () => make(sine));
+  }
+}
+
+/** Déformation d'une onde : synchro (période raccourcie), pliage (repliée sur elle-même), courbure (phase tordue) */
+function warpFrame(f: number[], mode: Patch['wtWarp'], amt: number): number[] {
+  if (mode === 'none' || amt <= 0) return f;
+  const read = (x: number) => {
+    const p = (((x % 1) + 1) % 1) * WT_N;
+    const i = Math.floor(p);
+    return f[i % WT_N] + (f[(i + 1) % WT_N] - f[i % WT_N]) * (p - i);
+  };
+  const out = Array.from({ length: WT_N }, (_, j) => {
+    const x = j / WT_N;
+    if (mode === 'sync') return read(x * (1 + amt * 3));
+    if (mode === 'bend') return read(Math.pow(x, 1 + amt * 2.5));
+    // pliage : l'onde amplifiée est repliée chaque fois qu'elle dépasse ±1
+    let y = read(x) * (1 + amt * 4);
+    while (Math.abs(y) > 1) y = Math.sign(y) * 2 - y;
+    return y;
+  });
+  return normalize(out);
+}
+
+/** Les 8 ondes de la table d'un son (déformation comprise) : pour le synthé et pour l'affichage */
+export function wavetableFrames(P: Pick<Patch, 'wt' | 'wtWarp' | 'wtWarpAmt' | 'wtDraw'>): number[][] {
+  return tableFrames(P.wt, P.wtDraw ?? []).map((f) => warpFrame(f, P.wtWarp, P.wtWarpAmt));
 }
 
 export const DEFAULT_PATCH: Patch = {
@@ -111,6 +261,8 @@ export const DEFAULT_PATCH: Patch = {
   attack: 0.005, decay: 0.3, sustain: 0.8, release: 0.15,
   vibRate: 5.5, vibDepth: 0, vibDelay: 0.3, drop: 0, dropTime: 0.1,
   chorus: 0, echo: 0, reverb: 0.3, bits: 16, volume: 0.8,
+  wt: 'none', wtPos: 0, wtOct: 0, wtLevel: 1, wtWarp: 'none', wtWarpAmt: 0.5,
+  wtEnv: 0, wtEnvTime: 0.8, wtLfo: 0, wtLfoRate: 0.5, wtDraw: sineDraw(),
 };
 
 /** Modèles de départ de l'éditeur de sons */
@@ -123,6 +275,10 @@ export const PATCH_PRESETS: { name: string; patch: Partial<Patch> }[] = [
   { name: 'Laser 8-bit', patch: { wave1: 'square', drop: 24, dropTime: 0.15, bits: 5, attack: 0.001, decay: 0.25, sustain: 0, release: 0.05, reverb: 0.1 } },
   { name: 'Orgue rétro', patch: { wave1: 'sine', wave2: 'sine', oct2: 1, detune2: 0, mix2: 0.6, sub: 0.4, cutoff: 1, sustain: 1, attack: 0.01, release: 0.08, vibDepth: 0.1, vibRate: 6, reverb: 0.4 } },
   { name: 'Pluck', patch: { wave1: 'sawtooth', cutoff: 0.2, reso: 4, fenv: 0.9, fdecay: 0.15, attack: 0.001, decay: 0.4, sustain: 0, release: 0.2, echo: 0.3, reverb: 0.4 } },
+  { name: 'Table qui respire', patch: { wt: 'analog', wtPos: 0.15, wtLfo: 0.5, wtLfoRate: 0.3, level1: 0, unison: 3, spread: 12, cutoff: 0.85, attack: 0.05, sustain: 0.9, release: 0.6, chorus: 0.5, reverb: 0.6 } },
+  { name: 'Voix robot', patch: { wt: 'formant', wtPos: 0, wtEnv: 1, wtEnvTime: 1.2, level1: 0, cutoff: 1, vibDepth: 0.2, attack: 0.02, sustain: 0.9, release: 0.3, reverb: 0.5 } },
+  { name: 'Basse growl', patch: { wt: 'metal', wtPos: 0.3, wtLfo: 0.6, wtLfoRate: 4, wtWarp: 'fold', wtWarpAmt: 0.3, level1: 0, sub: 0.5, cutoff: 0.5, reso: 6, attack: 0.003, sustain: 0.8, release: 0.1, reverb: 0.1 } },
+  { name: 'Pad numérique', patch: { wt: 'digital', wtPos: 0.05, wtEnv: 0.7, wtEnvTime: 2.5, level1: 0, unison: 3, spread: 15, attack: 0.8, sustain: 1, release: 1.5, chorus: 0.7, reverb: 1 } },
   { name: 'Vent', patch: { wave1: 'sine', level1: 0.25, noise: 1, filter: 'bandpass', cutoff: 0.6, reso: 1.5, attack: 0.25, sustain: 1, release: 0.8, reverb: 0.8, volume: 1 } },
 ];
 
@@ -1761,6 +1917,108 @@ export class Synth {
     return o;
   }
 
+  private wtCache = new Map<string, PeriodicWave[]>();
+  private wtCurves: Float32Array<ArrayBuffer>[] = [];
+
+  /** Ondes de la table d'un son, prêtes pour les oscillateurs (une liste par réglage) */
+  private wtWaves(ctx: BaseAudioContext, P: Patch): PeriodicWave[] {
+    const key = `${P.wt}|${P.wtWarp}|${P.wtWarpAmt.toFixed(2)}|${P.wt === 'drawn' ? P.wtDraw.join(',') : ''}`;
+    let w = this.wtCache.get(key);
+    if (!w) {
+      w = wavetableFrames(P).map((f) => {
+        const H = 96;
+        const re = new Float32Array(H + 1);
+        const im = new Float32Array(H + 1);
+        for (let k = 1; k <= H; k++) {
+          let a = 0;
+          let b = 0;
+          for (let j = 0; j < WT_N; j++) {
+            a += f[j] * Math.cos((2 * Math.PI * k * j) / WT_N);
+            b += f[j] * Math.sin((2 * Math.PI * k * j) / WT_N);
+          }
+          re[k] = (2 * a) / WT_N;
+          im[k] = (2 * b) / WT_N;
+        }
+        return ctx.createPeriodicWave(re, im);
+      });
+      if (this.wtCache.size > 40) this.wtCache.clear();
+      this.wtCache.set(key, w);
+    }
+    return w;
+  }
+
+  /** Poids de l'onde k selon la position (0..1) : courbe en triangle, la somme des poids vaut 1 */
+  private wtCurve(k: number): Float32Array<ArrayBuffer> {
+    if (!this.wtCurves[k]) {
+      const n = 1025;
+      const c = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = (i / (n - 1)) * 2 - 1; // entrée du façonneur : -1..1
+        const pos = Math.max(0, Math.min(1, x));
+        c[i] = Math.max(0, 1 - Math.abs(pos * (WT_FRAMES - 1) - k));
+      }
+      this.wtCurves[k] = c;
+    }
+    return this.wtCurves[k];
+  }
+
+  /**
+   * Oscillateur à table d'ondes : 8 oscillateurs (un par onde de la table), en phase, dont les
+   * volumes suivent la position (glissement d'une onde à la suivante). La position est un signal :
+   * réglage fixe + mouvement à l'attaque + oscillation (LFO).
+   */
+  private wavetable(ctx: BaseAudioContext, P: Patch, f: number, now: number, mix: AudioNode, pitched: OscillatorNode[], nodes: AudioScheduledSourceNode[]) {
+    const waves = this.wtWaves(ctx, P);
+    const pos = ctx.createGain();
+    const base = ctx.createConstantSource();
+    base.offset.value = P.wtPos;
+    base.connect(pos);
+    base.start(now);
+    nodes.push(base);
+    if (P.wtEnv) {
+      const e = ctx.createConstantSource();
+      const eg = ctx.createGain();
+      eg.gain.setValueAtTime(0, now);
+      eg.gain.linearRampToValueAtTime(P.wtEnv, now + Math.max(0.01, P.wtEnvTime));
+      e.connect(eg).connect(pos);
+      e.start(now);
+      nodes.push(e);
+    }
+    if (P.wtLfo > 0) {
+      const l = ctx.createOscillator();
+      l.frequency.value = P.wtLfoRate;
+      const lg = ctx.createGain();
+      lg.gain.value = P.wtLfo * 0.5;
+      l.connect(lg).connect(pos);
+      l.start(now);
+      nodes.push(l);
+    }
+    const weights = waves.map((_, k) => {
+      const sh = ctx.createWaveShaper();
+      sh.curve = this.wtCurve(k);
+      pos.connect(sh);
+      return sh;
+    });
+    const nv = this.light ? 1 : Math.min(4, Math.max(1, Math.round(P.unison)));
+    const g = ctx.createGain();
+    g.gain.value = P.wtLevel / Math.sqrt(nv);
+    g.connect(mix);
+    for (let u = 0; u < nv; u++) {
+      const det = nv > 1 ? P.spread * ((2 * u) / (nv - 1) - 1) : 0;
+      waves.forEach((w, k) => {
+        const o = ctx.createOscillator();
+        o.setPeriodicWave(w);
+        o.frequency.value = f * 2 ** P.wtOct;
+        o.detune.value = det;
+        const fg = ctx.createGain();
+        fg.gain.value = 0;
+        weights[k].connect(fg.gain);
+        o.connect(fg).connect(g);
+        pitched.push(o);
+      });
+    }
+  }
+
   /** Voix d'un son créé dans l'éditeur de sons */
   private custom(ctx: BaseAudioContext, midi: number, v: number, now: number, P: Patch): Voice {
     const f = mtof(midi);
@@ -1793,7 +2051,8 @@ export class Synth {
     } else filter.frequency.value = cut;
     filter.connect(out);
     // mélange des sources, ramené à un niveau constant
-    const total = P.level1 + (P.wave2 !== 'none' ? P.mix2 : 0) + P.sub + P.noise;
+    const useWt = P.wt !== 'none' && P.wtLevel > 0;
+    const total = P.level1 + (P.wave2 !== 'none' ? P.mix2 : 0) + P.sub + P.noise + (useWt ? P.wtLevel : 0);
     const mix = ctx.createGain();
     mix.gain.value = 1 / Math.max(1, total);
     mix.connect(filter);
@@ -1818,6 +2077,7 @@ export class Synth {
       o.connect(g2).connect(mix);
       pitched.push(o);
     }
+    if (useWt) this.wavetable(ctx, P, f, now, mix, pitched, nodes);
     if (P.sub > 0) {
       const o = this.patchOsc(ctx, 'sine', f / 2);
       const gs = ctx.createGain();
