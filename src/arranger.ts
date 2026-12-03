@@ -208,9 +208,10 @@ export function unifyRepeats(
   beat: number,
   duration: number,
   perBeat: number,
+  beatsPerBar = 4,
 ): { notes: Note[]; repeated: number } {
-  const bar = beat * 4;
-  const S = 4 * perBeat; // cases par mesure
+  const bar = beat * beatsPerBar;
+  const S = beatsPerBar * perBeat; // cases par mesure
   const nBars = Math.floor((duration - downbeat) / bar);
   if (!REP.use || nBars < REP.minBars * 2) return { notes, repeated: 0 };
   const step = beat / perBeat;
@@ -228,13 +229,13 @@ export function unifyRepeats(
     const c = chords.find((x) => t >= x.start - 1e-3 && t < x.end - 1e-3);
     return c ? c.root * 2 + (c.minor ? 1 : 0) : -1;
   };
-  const ch = Array.from({ length: nBars }, (_, b) => [0, 1, 2, 3].map((k) => chordAt(downbeat + b * bar + k * beat + 0.02)));
+  const ch = Array.from({ length: nBars }, (_, b) => Array.from({ length: beatsPerBar }, (_, k) => chordAt(downbeat + b * bar + k * beat + 0.02)));
   const onsetCount = mel.map((m) => m.filter(Boolean).length);
   const sim = (i: number, j: number) => {
     if (onsetCount[i] + onsetCount[j] < 2) return 0; // mesures muettes : rien à comparer
     let cm = 0;
     let ct = 0;
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < beatsPerBar; k++) {
       if (ch[i][k] < 0 && ch[j][k] < 0) continue;
       ct++;
       if (ch[i][k] === ch[j][k]) cm++;

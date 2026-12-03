@@ -36,7 +36,7 @@ async function fetchModel(url: string, sha: string): Promise<ArrayBuffer> {
   return model;
 }
 
-async function beats(audio: Float32Array, melUrl: string, progress: (p: number) => void): Promise<Float32Array> {
+async function beats(audio: Float32Array, melUrl: string, progress: (p: number) => void): Promise<{ beat: Float32Array; down: Float32Array }> {
   const modelP = fetchModel(BEAT_MODEL_URL, BEAT_MODEL_SHA256);
   const melRes = await fetch(melUrl);
   if (!melRes.ok) throw new Error('Filtres mel introuvables.');
@@ -45,6 +45,7 @@ async function beats(audio: Float32Array, melUrl: string, progress: (p: number) 
   const session = await ort.InferenceSession.create(await modelP, { executionProviders: ['wasm'], logSeverityLevel: 3 });
   const { chunk, border, mels } = BEATNET;
   const out = new Float32Array(frames);
+  const outDown = new Float32Array(frames);
   const filled = new Uint8Array(frames);
   const starts = chunkStarts(frames);
   for (let c = 0; c < starts.length; c++) {
@@ -55,18 +56,20 @@ async function beats(audio: Float32Array, melUrl: string, progress: (p: number) 
     seg.set(data.subarray(lo * mels, hi * mels), (lo - s) * mels);
     const r = await session.run({ spect: new ort.Tensor('float32', seg, [1, chunk, mels]) });
     const b = r.beat.data as Float32Array;
+    const db = r.downbeat?.data as Float32Array | undefined;
     // chaque trame garde la première prédiction (hors bords de fenêtre)
     for (let i = border; i < chunk - border; i++) {
       const t = s + i;
       if (t >= 0 && t < frames && !filled[t]) {
         out[t] = b[i];
+        outDown[t] = db ? db[i] : -10;
         filled[t] = 1;
       }
     }
     progress(0.2 + (0.8 * (c + 1)) / starts.length);
   }
   await session.release();
-  return out;
+  return { beat: out, down: outDown };
 }
 
 async function chords(audio: Float32Array, progress: (p: number) => void): Promise<Float32Array> {
@@ -102,10 +105,12 @@ self.onmessage = async (e: MessageEvent<{ audio: Float32Array; melUrl: string }>
   ort.env.logLevel = 'error'; // avertissements internes sans conséquence
   ort.env.wasm.wasmPaths = { wasm: new URL(ortWasmUrl, self.location.href).href };
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
-  const result: NetsResult = { chordLogits: null, beatLogits: null };
+  const result: NetsResult = { chordLogits: null, beatLogits: null, downLogits: null };
   let t0 = performance.now();
   try {
-    result.beatLogits = await beats(e.data.audio, e.data.melUrl, (p) => post({ type: 'progress', pct: p * 0.4 }));
+    const bt = await beats(e.data.audio, e.data.melUrl, (p) => post({ type: 'progress', pct: p * 0.4 }));
+    result.beatLogits = bt.beat;
+    result.downLogits = bt.down;
   } catch (err) {
     console.warn('Réseau des temps indisponible :', err);
   }
@@ -117,6 +122,6 @@ self.onmessage = async (e: MessageEvent<{ audio: Float32Array; melUrl: string }>
     console.warn('Réseau des accords indisponible :', err);
   }
   if (result.chordLogits) console.info(`Accords : réseau ChordNet (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
-  const transfer = [result.chordLogits?.buffer, result.beatLogits?.buffer].filter(Boolean) as ArrayBuffer[];
+  const transfer = [result.chordLogits?.buffer, result.beatLogits?.buffer, result.downLogits?.buffer].filter(Boolean) as ArrayBuffer[];
   post({ type: 'done', result }, transfer);
 };

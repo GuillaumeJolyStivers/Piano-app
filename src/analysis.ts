@@ -42,8 +42,12 @@ export interface Analysis {
   key: Key;
   chords: Chord[];
   duration: number;
-  /** Instant d'un premier temps de mesure (les mesures sont tous les 4 temps à partir d'ici) */
+  /** Instant d'un premier temps de mesure (les mesures sont tous les beatsPerBar temps à partir d'ici) */
   downbeat: number;
+  /** Temps par mesure (détecté : 4, 3, 2, 6…) */
+  beatsPerBar: number;
+  /** Scores du détecteur de mesure (banc d'essai) */
+  meterScores?: Record<string, number>;
   /** Retour du temps musical (régulier) au temps de l'enregistrement */
   toAudio?: (t: number) => number;
   /** Passage du temps de l'enregistrement au temps musical régulier */
@@ -413,6 +417,10 @@ export interface AnalyzeOptions {
   flux?: Float32Array;
   /** Sorties du réseau d'accords ChordNet ([trames × 170], temps de l'enregistrement) */
   chordLogits?: Float32Array;
+  /** Premiers temps de mesure du réseau Beat This! (logits toutes les 20 ms, temps de l'enregistrement) */
+  downbeat?: Float32Array;
+  /** Temps par mesure connus d'avance (fichier MIDI) */
+  beatsPerBar?: number;
 }
 
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOptions = {}): Analysis {
@@ -469,10 +477,38 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
     chords = detectChords(chordInput, bpm, offset, key, duration);
     resolveRelative(key, chords);
   }
-  // avec les temps du MIDI, le premier temps du fichier est un premier temps de mesure
-  const downbeat = opts.beats ? warp.toMusic(beats[0]) + lead : detectDownbeat(raw, chords, bpm, offset);
+  // mesure : connue (MIDI, le premier temps du fichier est un premier temps de mesure) ou détectée
+  let downbeat: number;
+  let beatsPerBar = opts.beatsPerBar ?? 4;
+  let meterScores: Record<string, number> | undefined;
+  let compound = false;
+  if (opts.beats) downbeat = warp.toMusic(beats[0]) + lead;
+  else {
+    const dl = opts.downbeat;
+    // probabilité d'un premier temps autour d'un instant musical (±40 ms dans l'enregistrement)
+    const downAt = dl?.length
+      ? (t: number) => {
+          const f = Math.round(warp.toAudio(t - lead) / 0.02);
+          let m = -Infinity;
+          for (let k = f - 2; k <= f + 2; k++) if (k >= 0 && k < dl.length) m = Math.max(m, dl[k]);
+          return m === -Infinity ? 0 : 1 / (1 + Math.exp(-m));
+        }
+      : undefined;
+    const met = detectMeter(raw, chords, bpm, duration, downAt);
+    downbeat = met.downbeat;
+    beatsPerBar = met.beatsPerBar;
+    meterScores = met.scores;
+    // mesure composée : temps en croches (6/8 = 6 croches par mesure, deux pulsations)
+    const sub = subdivision(raw, bpm);
+    meterScores = { ...meterScores, tiers: sub.third, milieu: sub.half };
+    if (sub.third > 0.12 && sub.third > METER.ternary * sub.half && beatsPerBar <= 4) {
+      beatsPerBar = beatsPerBar === 3 ? 9 : 6;
+      compound = true;
+    }
+  }
   const result: Analysis = {
-    raw, bpm, offset, key, chords, duration, downbeat,
+    // mesure composée : le « temps » de l'app devient la croche (trois fois plus rapide)
+    raw, bpm: compound ? bpm * 3 : bpm, offset, key, chords, duration, downbeat, beatsPerBar, meterScores,
     toAudio: (t) => warp.toAudio(t - lead),
     toMusic: (t) => warp.toMusic(t) + lead,
   };
@@ -535,6 +571,117 @@ function resolveRelative(key: Key, chords: Chord[]) {
     key.tonic = rel.tonic;
     key.minor = rel.minor;
   }
+}
+
+/** Réglages du détecteur de mesure (ajustés sur le banc d'essai) */
+export const METER = {
+  /** mesures possibles et préférence a priori (les mesures rares doivent être nettement meilleures) */
+  prior: { 4: 0, 3: -0.05, 2: -0.08, 6: -0.1, 5: -0.25, 7: -0.25 } as Record<number, number>,
+  /** poids des indices : premiers temps du réseau, changements d'accord, notes graves */
+  wDown: 1,
+  wChord: 0.6,
+  wLow: 0.4,
+  /** 2 temps trouvés mais 4 presque aussi bon : on écrit en 4 temps (plus lisible) */
+  keep4: 0.75,
+  /** 6 temps trouvés mais 3 presque aussi bon : c'est une mesure à 3 temps */
+  divisor: 0.8,
+  /** mesure composée (6/8…) : notes nettement plus souvent aux tiers qu'au milieu des temps */
+  ternary: 1.5,
+};
+
+/**
+ * Temps divisés en 3 (6/8, 9/8, 12/8) plutôt qu'en 2 ? On regarde où tombent les attaques entre
+ * deux temps : au milieu (binaire) ou aux tiers (ternaire). Renvoie les deux parts (0..1).
+ */
+export function subdivision(raw: RawNote[], bpm: number): { half: number; third: number } {
+  const beat = 60 / bpm;
+  let half = 0;
+  let third = 0;
+  let tot = 0;
+  for (const n of raw) {
+    const w = (n.amp ?? 1) * Math.min(1, n.dur / (beat / 3));
+    const f = (((n.time / beat) % 1) + 1) % 1;
+    tot += w;
+    if (Math.abs(f - 0.5) < 0.07) half += w;
+    if (Math.abs(f - 1 / 3) < 0.06 || Math.abs(f - 2 / 3) < 0.06) third += w;
+  }
+  return tot ? { half: half / tot, third: third / tot } : { half: 0, third: 0 };
+}
+
+/**
+ * Mesure du morceau (2, 3, 4, 5, 6 ou 7 temps) et son premier temps. Pour chaque mesure possible,
+ * on cherche le calage où les « premiers temps » reviennent le plus nettement tous les N temps :
+ * premiers temps repérés par le réseau Beat This!, changements d'accord, notes graves.
+ * Temps musicaux réguliers (0, spb, 2 spb…).
+ */
+export function detectMeter(
+  raw: RawNote[],
+  chords: Chord[],
+  bpm: number,
+  duration: number,
+  downAt?: (t: number) => number,
+): { beatsPerBar: number; downbeat: number; scores: Record<number, number> } {
+  const beat = 60 / bpm;
+  const first = raw.length ? raw[0].time : 0;
+  const k0 = Math.max(0, Math.floor(first / beat));
+  const k1 = Math.max(k0 + 8, Math.floor(duration / beat));
+  const n = k1 - k0;
+  const D = new Float64Array(n);
+  const C = new Float64Array(n);
+  const L = new Float64Array(n);
+  if (downAt) for (let i = 0; i < n; i++) D[i] = downAt((k0 + i) * beat);
+  for (const c of chords.slice(1)) {
+    const k = Math.round(c.start / beat) - k0;
+    if (k >= 0 && k < n && Math.abs(c.start / beat - Math.round(c.start / beat)) < 0.25) C[k] += 1;
+  }
+  const lows = raw.filter((x) => x.midi < 57 && x.midi >= 36);
+  const maxLow = Math.max(1e-6, ...lows.map((x) => (x.amp ?? 1) * Math.min(x.dur, beat)));
+  for (const x of lows) {
+    const kf = x.time / beat;
+    const k = Math.round(kf) - k0;
+    if (k >= 0 && k < n && Math.abs(kf - Math.round(kf)) < 0.25) L[k] += ((x.amp ?? 1) * Math.min(x.dur, beat)) / maxLow;
+  }
+  // chaque indice centré-réduit, puis combiné
+  const z = (a: Float64Array) => {
+    const m = a.reduce((s, v) => s + v, 0) / n;
+    const sd = Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / n);
+    return sd > 1e-9 ? Array.from(a, (v) => (v - m) / sd) : new Array(n).fill(0);
+  };
+  const zd = z(D);
+  const zc = z(C);
+  const zl = z(L);
+  const F = zd.map((v, i) => (downAt ? METER.wDown * v : 0) + METER.wChord * zc[i] + METER.wLow * zl[i]);
+  const wsum = (downAt ? METER.wDown : 0) + METER.wChord + METER.wLow;
+  const scores: Record<number, number> = {};
+  const phases: Record<number, number> = {};
+  for (const M of Object.keys(METER.prior).map(Number)) {
+    let best = -Infinity;
+    let bp = 0;
+    for (let p = 0; p < M; p++) {
+      let a = 0;
+      let na = 0;
+      let b = 0;
+      let nb = 0;
+      for (let i = 0; i < n; i++) {
+        if ((((k0 + i - p) % M) + M) % M === 0) { a += F[i]; na++; }
+        else { b += F[i]; nb++; }
+      }
+      const s = (na ? a / na : 0) - (nb ? b / nb : 0);
+      if (s > best) { best = s; bp = p; }
+    }
+    scores[M] = best / wsum;
+    phases[M] = bp;
+  }
+  let M = 4;
+  for (const m of Object.keys(scores).map(Number)) if (scores[m] + METER.prior[m] > scores[M] + METER.prior[M]) M = m;
+  if (M === 2 && scores[4] >= METER.keep4 * scores[2]) M = 4;
+  // une mesure double d'une autre (6 = 2 × 3) peut n'être qu'un motif sur deux mesures (accord qui
+  // change toutes les 2 mesures) : on garde la plus courte si elle est presque aussi nette
+  if (M === 6 && scores[3] >= METER.divisor * scores[6]) M = 3;
+  let db = phases[M] * beat;
+  while (db > first + 0.05) db -= M * beat;
+  while (db + M * beat <= first + 0.05) db += M * beat;
+  return { beatsPerBar: M, downbeat: db, scores };
 }
 
 /**
@@ -677,7 +824,10 @@ export function easyShift(k: Key): number {
 export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   const { difficulty } = opts;
   const beat = 60 / a.bpm;
-  const bar = beat * 4;
+  const B = a.beatsPerBar || 4;
+  const bar = beat * B;
+  // découpage d'une mesure en parties (main gauche) : 4 = 2+2, 3 = 3, 6 = 3+3, 5 = 3+2, 7 = 4+3
+  const parts = B % 2 === 0 ? (B >= 6 ? [B / 2, B / 2] : B === 2 ? [2] : [2, 2]) : B === 3 ? [3] : [Math.ceil(B / 2), Math.floor(B / 2)];
   const shift = opts.easyKey ? easyShift(a.key) : 0;
   const div = difficulty === 'full' ? 4 : 2; // mélodie calée sur les croches (doubles en complet)
 
@@ -694,7 +844,7 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   );
   // passages répétés (refrains…) : même mélodie à chaque fois, erreurs isolées corrigées
   // (inutile pour un MIDI, dont les notes sont exactes)
-  if (!a.trusted) right = unifyRepeats(right, a.chords, a.downbeat, beat, a.duration, div).notes;
+  if (!a.trusted) right = unifyRepeats(right, a.chords, a.downbeat, beat, a.duration, div, B).notes;
   if (right.length) {
     // registre du morceau, puis octave de chaque note pour que la main bouge peu
     const sorted = right.map((n) => n.midi).sort((x, y) => x - y);
@@ -719,7 +869,8 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     // Pour chaque créneau : la note de basse qui sonne à ce moment (même commencée avant) ou qui
     // démarre dans la première moitié du créneau ; à défaut, la fondamentale de l'accord.
     // Ainsi, la main gauche ne laisse pas de trou tant que la musique joue.
-    const bassStep = difficulty === 'medium' ? beat * 2 : beat;
+    // moyen : une basse par partie de mesure (deux par mesure à 4 temps, une à 3 temps)
+    const bassStep = difficulty === 'medium' ? beat * (B === 3 ? 3 : 2) : beat;
     const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
     for (let t = a.downbeat; t < a.duration - 0.05; t += bassStep) {
       const cands = a.bassSrc.filter(
@@ -767,18 +918,30 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     };
     const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
     for (let t = a.downbeat; t < a.duration - 0.05; t += bar) {
-      // deux moitiés de mesure : on ne rejoue la basse au 3e temps que si l'accord change
-      const c1 = chordAt(t + 0.02);
-      const c2 = chordAt(t + beat * 2 + 0.02);
+      // parties de mesure : on ne rejoue la basse en début de partie que si l'accord change
       const halves: { at: number; len: number; c: Chord }[] = [];
-      if (c1 && hasSound(t, beat * 2)) halves.push({ at: t, len: beat * 2, c: c1 });
-      if (c2 && hasSound(t + beat * 2, beat * 2)) {
-        const prev = halves[halves.length - 1];
-        if (prev && prev.c === c2) prev.len += beat * 2;
-        else halves.push({ at: t + beat * 2, len: beat * 2, c: c2 });
+      let at = t;
+      for (const n of parts) {
+        const c = chordAt(at + 0.02);
+        if (c && hasSound(at, beat * n)) {
+          const prev = halves[halves.length - 1];
+          if (prev && prev.c === c && Math.abs(prev.at + prev.len - at) < 1e-6) prev.len += beat * n;
+          else halves.push({ at, len: beat * n, c });
+        }
+        at += beat * n;
       }
       for (const h of halves) {
         const root = bassFor(h.c, h.at, h.len);
+        // complet à 3 temps : « boum-tchac-tchac » de valse (basse, puis l'accord sur les temps 2 et 3)
+        if (difficulty === 'full' && B === 3 && Math.abs(h.len - beat * 3) < 1e-6) {
+          left.push({ midi: root, time: h.at, dur: beat * 0.95, hand: 'L' });
+          const third = fold(h.c.root + shift + (h.c.minor ? 3 : 4) + 48, root + 1, root + 12);
+          for (const k of [1, 2]) {
+            left.push({ midi: root + 7, time: h.at + beat * k, dur: beat * 0.9, hand: 'L' });
+            left.push({ midi: third, time: h.at + beat * k, dur: beat * 0.9, hand: 'L' });
+          }
+          continue;
+        }
         left.push({ midi: root, time: h.at, dur: h.len, hand: 'L' });
         if (difficulty === 'full') {
           left.push({ midi: root + 7, time: h.at, dur: h.len, hand: 'L' });

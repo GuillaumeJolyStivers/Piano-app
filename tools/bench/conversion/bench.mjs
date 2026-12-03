@@ -42,6 +42,10 @@ const SONGS = [
   { id: 'sky', midi: 'sky/skyfall.mid', audio: 'skyfall90', end: 89, melody: [], bass: [1], ustar: 'skyfall' },
   { id: 'ymca', midi: 'ymca/ymca.mid', audio: 'ymca150', end: 149, melody: [], bass: [12], transpose: 1, ustar: 'ymca' },
   { id: 'funky', midi: 'funky/funky.mid', audio: 'funky150', end: 149, melody: [], bass: [2] },
+  // morceaux de synthèse (data-prep/make-meters.cjs, joués par l'app) : mesures 3/4, 6/8 et 4/4
+  { id: 'valse', midi: 'synth/valse.mid', audio: 'valse', end: 58, melody: [0], bass: [1], midiBars: true },
+  { id: 'sixhuit', midi: 'synth/sixhuit.mid', audio: 'sixhuit', end: 36, melody: [0], bass: [1], midiBars: true },
+  { id: 'quatre', midi: 'synth/quatre.mid', audio: 'quatre', end: 70, melody: [0], bass: [1], midiBars: true },
 ];
 const FR = ['Do','Do#','Ré','Mib','Mi','Fa','Fa#','Sol','Lab','La','Sib','Si'];
 const pct = (x) => (x * 100).toFixed(0).padStart(3) + '%';
@@ -85,7 +89,16 @@ for (const S of SONGS) {
     // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s
     // écart de vitesse possible entre le MIDI et l'enregistrement : on cherche aussi l'échelle
     let scale = 1, g = 0, bestM = -1;
-    for (const k of [1, 0.96, 0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.04, 1.05]) {
+    if (S.midiBars) {
+      // morceau de synthèse joué par l'app : vitesse exacte ; calage sur la première note entendue
+      // (le recalage par motifs hésite sur un morceau aussi répétitif)
+      // premier son du fichier WAV (indépendant des détecteurs)
+      const wb = fs.readFileSync(`${dir}/audio/${S.audio}.wav`);
+      const data = wb.subarray(wb.indexOf('data') + 8);
+      let i0 = 0;
+      for (let i = 0; i + 1 < data.length; i += 4) if (Math.abs(data.readInt16LE(i)) > 600) { i0 = i / 4; break; }
+      g = i0 / 44100 - Math.min(...all0.map((n) => n.time));
+    } else for (const k of [1, 0.96, 0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.04, 1.05]) {
       const r = align(all0.map((n) => ({ ...n, time: n.time * k })), raw.filter((n) => n.time < 70), -40, 40);
       if (r.matched > bestM * 1.05) { bestM = r.matched; scale = k; g = r.offset; }
     }
@@ -93,7 +106,7 @@ for (const S of SONGS) {
     const all = scl(all0), mBeats = mBeats0.map((t) => t * scale);
     const pick = (ids) => scl(pick0(ids));
     const pts = [];
-    for (let c = 10; c < S.end - 5; c += 5) {
+    for (let c = 10; c < (S.midiBars ? 0 : S.end - 5); c += 5) {
       const r = raw.filter((n) => n.time >= c - 10 && n.time < c + 10);
       const tn = all.filter((n) => n.time + g >= c - 12 && n.time + g < c + 12);
       if (r.length < 20 || tn.length < 20) continue;
@@ -112,7 +125,13 @@ for (const S of SONGS) {
       melA = S._us.notes.filter((n) => n.time > 0.5 && n.time < S.end);
     }
     const refBeats = mBeats.map(W).filter((t) => t > 1 && t < S.end - 1);
-    const refBars = mBeats.filter((_, k) => k % ts === phase).map(W).filter((t) => t > 1 && t < S.end - 1);
+    // morceaux de synthèse : mesures exactes du fichier (une mesure = numérateur × 4/dénominateur noires)
+    const den = midi.header.timeSignatures[0]?.timeSignature?.[1] ?? 4;
+    const barTicks = (ts * ppq * 4) / den;
+    const refBars = (S.midiBars
+      ? Array.from({ length: Math.floor(lastTick / barTicks) + 1 }, (_, k) => midi.header.ticksToSeconds(k * barTicks) * scale)
+      : mBeats.filter((_, k) => k % ts === phase)
+    ).map(W).filter((t) => t > 1 && t < S.end - 1);
     const offs = smooth.map((p) => p[1]);
     // analyse
     let chordLogits;
@@ -120,12 +139,19 @@ for (const S of SONGS) {
       const f = `${dir}/audio/${S.audio}${process.env.CHORDNET === 'stems' && mode === 'B' && fs.existsSync(`${dir}/audio/${S.audio}.bass+other.chordnet.f32`) ? '.bass+other' : ''}.chordnet.f32`;
       const b = fs.readFileSync(f); chordLogits = new Float32Array(b.buffer, b.byteOffset, b.length / 4);
     }
-    const a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits });
+    let downbeat;
+    if (!process.env.NODOWN && fs.existsSync(`${dir}/audio/${S.audio}.beatthis.json`)) {
+      const bt = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.beatthis.json`));
+      if (bt.downLogits) downbeat = Float32Array.from(bt.downLogits);
+    }
+    if (process.env.TTRACE) M.TEMPO.trace = [];
+    const a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat });
+    if (process.env.TTRACE) { console.log(`   ${S.id} tempos candidats :`); for (const r of [...M.TEMPO.trace].sort((x, y) => y.score - x.score).slice(0, 6)) console.log('     ' + Object.entries(r).map(([k, v]) => `${k} ${Number(v).toFixed(3)}`).join(' | ')); M.TEMPO.trace = null; }
     const beat = 60 / a.bpm;
     const toA = a.toAudio ?? ((t) => t);
     const estBeats = [], estBars = [];
     for (let k = -200; k < 2000; k++) { const tm = a.offset + k * beat; const t = toA(tm); if (t > 1 && t < S.end - 1) estBeats.push(t); }
-    for (let k = -100; k < 600; k++) { const t = toA(a.downbeat + k * 4 * beat); if (t > 1 && t < S.end - 1) estBars.push(t); }
+    for (let k = -100; k < 600; k++) { const t = toA(a.downbeat + k * a.beatsPerBar * beat); if (t > 1 && t < S.end - 1) estBars.push(t); }
     if (process.env.KDBG) {
       // grosse caisse de l'enregistrement : énergie des attaques graves aux temps de référence et aux temps détectés
       M.BEAT.lowW = 1; const save = M.BEAT.fluxW;
@@ -153,6 +179,13 @@ for (const S of SONGS) {
     const midiBpm = 60 / median(mBeats.slice(1).map((t, i) => t - mBeats[i]));
     const beatF = fMeasure(refBeats, estBeats), barF = fMeasure(refBars, estBars);
     const btf = `${dir}/audio/${S.audio}.beatthis.json`;
+    if (process.env.BTCMP && fs.existsSync(btf)) {
+      // écart signé (ms) entre nos temps et ceux de Beat This!, et avec la référence
+      const bt = JSON.parse(fs.readFileSync(btf));
+      const diffs = (A, Bs) => A.map((t) => { let d = 1e9; for (const r of Bs) if (Math.abs(t - r) < Math.abs(d)) d = t - r; return d; }).filter((d) => Math.abs(d) < 0.2).sort((x, y) => x - y);
+      const med = (a2) => (a2.length ? Math.round(a2[a2.length >> 1] * 1000) : NaN);
+      console.log(`   ${S.id}: nos temps − Beat This ${med(diffs(estBeats, bt.beats))} ms | Beat This − référence ${med(diffs(bt.beats, refBeats))} ms | nos temps − référence ${med(diffs(estBeats, refBeats))} ms`);
+    }
     if (process.env.BT && fs.existsSync(btf)) { const bt = JSON.parse(fs.readFileSync(btf)); const inR = (ts) => ts.filter((t) => t > 1 && t < S.end - 1);
       console.log(`   BeatThis ${S.id}: temps F ${pct(fMeasure(refBeats, inR(bt.beats)))} | 1ers temps F ${pct(fMeasure(refBars, inR(bt.downbeats)))} (app : ${pct(beatF)} / ${pct(barF)})`); }
     // accords de référence (fenêtre d'un temps), majeur/mineur, basse privilégiée
@@ -182,7 +215,8 @@ for (const S of SONGS) {
     const back = (n) => { const t = toA(n.time); return { ...n, time: t, dur: toA(n.time + n.dur) - t }; };
     const R = r.notes.filter((n) => n.hand === 'R').map(back), L = r.notes.filter((n) => n.hand === 'L').map(back);
     const row = { song: S.id, mode, bpm: a.bpm, midiBpm: +midiBpm.toFixed(1), beatF, barF, chord: ok / tot, root: okRoot / tot };
-    let txt = `${S.id.padEnd(5)}${mode}${a.melodySrc ? '♪' : ' '}| tempo ${String(a.bpm).padStart(3)} (MIDI ${midiBpm.toFixed(0)}) | temps F ${pct(beatF)} | 1ers temps F ${pct(barF)} | accords ${pct(ok / tot)} (fond. ${pct(okRoot / tot)})`;
+    row.meter = a.beatsPerBar; row.refMeter = ts;
+    let txt = `${S.id.padEnd(5)}${mode}${a.melodySrc ? '♪' : ' '}| mesure ${a.beatsPerBar}${a.beatsPerBar === ts ? '' : ` (≠ ${ts})`} [${Object.entries(a.meterScores ?? {}).map(([m, v]) => m + ':' + v.toFixed(2)).join(' ')}] | tempo ${String(a.bpm).padStart(3)} (MIDI ${midiBpm.toFixed(0)}) | temps F ${pct(beatF)} | 1ers temps F ${pct(barF)} | accords ${pct(ok / tot)} (fond. ${pct(okRoot / tot)})`;
     if (process.env.MDBG && melA.length) {
       const [x0, x1] = process.env.MDBG.split('-').map(Number); const out = [];
       for (let t = x0; t < x1; t += rb / 2) { const nm = (ns) => ns.filter((n) => t >= n.time - 0.03 && t < n.time + n.dur).map((n) => FR[n.midi % 12] + (Math.floor(n.midi / 12) - 1)).join('/') || '-';

@@ -20,7 +20,7 @@ const TIGHTNESS = 1000;
 const REFINE_SIGMA = 0.05;
 /** Bonus d'un tempo selon la force de sa périodicité réelle (autocorrélation), face aux multiples
  * dérivés (×3/2, ×2/3…) qui collent parfois aussi bien à la grille sans être le vrai tempo */
-export const TEMPO = { acfW: 0.08 };
+export const TEMPO = { acfW: 0.08, ternary: true, fluxBonus: 0.15, trace: null as null | Record<string, number>[] };
 /** Poids des attaques du signal audio (batterie comprise) face aux débuts de notes détectées.
  * Désactivé (0) pour l'instant : les essais sur 4 morceaux ne montrent pas de gain net. */
 /** fluxW : poids de la courbe « temps probables » (réseau Beat This!) face aux attaques des notes */
@@ -198,6 +198,28 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
     const c = Math.round(b * r * 2) / 2;
     if (c >= 60 && c <= 200) cands.add(c);
   }
+  // tempo entendu par le réseau Beat This! : écart médian entre ses temps (pics de sa courbe)
+  let fluxBpm = 0;
+  if (flux && TEMPO.fluxBonus) {
+    const peaks: number[] = [];
+    for (let i = 1; i + 1 < flux.length; i++) {
+      if (flux[i] < 0.4 || flux[i] < flux[i - 1] || flux[i] < flux[i + 1]) continue;
+      if (peaks.length && (i - peaks[peaks.length - 1]) * RES < 0.2) {
+        if (flux[i] > flux[peaks[peaks.length - 1]]) peaks[peaks.length - 1] = i;
+        continue;
+      }
+      peaks.push(i);
+    }
+    if (peaks.length >= 16) {
+      const ibi = peaks.slice(1).map((p, k) => (p - peaks[k]) * RES).sort((a, b) => a - b);
+      const med = ibi[ibi.length >> 1];
+      const b = Math.round((60 / med) * 2) / 2;
+      if (b >= 50 && b <= 220) {
+        fluxBpm = b;
+        cands.add(Math.min(200, Math.max(60, b)));
+      }
+    }
+  }
   const acfMax = Math.max(...acf.map(([, v]) => v)) || 1;
   const acfAt = (bpm: number) => {
     const i = Math.round((bpm - 50) * 2);
@@ -206,7 +228,7 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
   const total = notes.reduce((s, n) => s + (n.amp ?? 1), 0);
   const low = notes.filter((n) => n.midi < 55);
   const totalLow = low.reduce((s, n) => s + (n.amp ?? 1), 0) || 1;
-  let best = { bpm: 100, offset: 0, score: -1e9 };
+  let best = { bpm: 100, offset: 0, score: -1e9, ternary: false };
   for (const bpm of cands) {
     const beat = 60 / bpm;
     let bestPhase = 0;
@@ -218,8 +240,14 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
     }
     const fit16 = gridFit(notes, beat / 4, bestPhase, total);
     const fit8 = gridFit(notes, beat / 2, bestPhase, total);
-    const score = fit16 + 0.5 * fit8 + 0.6 * bestBeatFit - 0.12 * Math.log2(bpm / 110) ** 2 + TEMPO.acfW * acfAt(bpm);
-    if (score > best.score) best = { bpm, offset: bestPhase, score };
+    // temps divisé en 3 (6/8…) : grille de triolets
+    // (même finesse que la grille binaire : la croche d'un 6/8 = un tiers de temps)
+    const ter = TEMPO.ternary ? gridFit(notes, beat / 3, bestPhase, total) + 0.5 * gridFit(notes, beat, bestPhase, total) : -Infinity;
+    const sub = Math.max(fit16 + 0.5 * fit8, ter);
+    const agree = fluxBpm && Math.abs(bpm / fluxBpm - 1) < 0.03 ? TEMPO.fluxBonus : 0;
+    const score = sub + 0.6 * bestBeatFit - 0.12 * Math.log2(bpm / 110) ** 2 + TEMPO.acfW * acfAt(bpm) + agree;
+    TEMPO.trace?.push({ bpm, bin: fit16 + 0.5 * fit8, ter, beat: 0.6 * bestBeatFit, prior: -0.12 * Math.log2(bpm / 110) ** 2, acf: TEMPO.acfW * acfAt(bpm), agree, score });
+    if (score > best.score) best = { bpm, offset: bestPhase, score, ternary: ter > fit16 + 0.5 * fit8 };
   }
   // affinage au centième de BPM : 1 % d'erreur décale déjà la grille d'un temps toutes les 100 mesures
   let fine = { bpm: best.bpm, offset: best.offset, fit: -1e9 };
@@ -228,7 +256,7 @@ export function estimateTempo(notes: RawNote[], flux?: Float32Array): { bpm: num
     for (let k = 0; k < 48; k++) {
       const ph = (k / 48) * beat;
       // tolérance plus large : les attaques douces (voix, piano feutré) sont détectées avec du flou
-      const f = gridFit(notes, beat / 2, ph, total, REFINE_SIGMA) + gridFit(notes, beat, ph, total, REFINE_SIGMA);
+      const f = gridFit(notes, beat / (best.ternary ? 3 : 2), ph, total, REFINE_SIGMA) + gridFit(notes, beat, ph, total, REFINE_SIGMA);
       if (f > fine.fit) fine = { bpm, offset: ph, fit: f };
     }
   }

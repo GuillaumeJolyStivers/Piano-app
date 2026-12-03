@@ -13,6 +13,8 @@ export interface NetsResult {
   chordLogits: Float32Array | null;
   /** [trames de 20 ms] ou null si indisponible */
   beatLogits: Float32Array | null;
+  /** premiers temps de mesure (même réseau), [trames de 20 ms] ou null */
+  downLogits?: Float32Array | null;
 }
 
 export type NetsMessage =

@@ -137,6 +137,7 @@ export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' |
   const analysis = analyze(raw, stems, {
     chordLogits: a.nets?.chordLogits ?? undefined,
     flux: a.nets?.beatLogits ? beatSalience(a.nets.beatLogits) : undefined,
+    downbeat: a.nets?.downLogits ?? undefined,
   });
   return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, sensitivity, analysis };
 }
@@ -160,7 +161,7 @@ export function songFromAnalysis(
   let backing: Song['backing'] = [];
   let chords: Song['chords'];
   if (accomp) {
-    const r = accompany(a, accomp.style, easyKey, accomp.guide);
+    const r = accompany(a, accomp.style, easyKey, accomp.guide, a.beatsPerBar);
     ({ notes, transpose, backing, chords } = r);
   } else {
     ({ notes, transpose } = arrangeSong(a, { difficulty, easyKey }));
@@ -187,7 +188,7 @@ export function songFromAnalysis(
       ? ({ Débutant: 2, Élémentaire: 3, Intermédiaire: 4, Avancé: 5 } as Record<string, number>)[ACCOMP_STYLES.find((s) => s.id === accomp.style)!.level] ?? 3
       : estimateLevel(notes),
     bpm: a.bpm,
-    beatsPerBar: accomp?.style === 'waltz' ? 3 : 4,
+    beatsPerBar: accomp?.style === 'waltz' ? 3 : a.beatsPerBar,
     notes,
     ...(backing.length ? { backing } : {}),
     ...(chords?.length ? { chords } : {}),
