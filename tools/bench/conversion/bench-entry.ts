@@ -1,7 +1,7 @@
-export { analyze, arrangeSong, chordName, keyName, notesFromModel, stemSensitivity } from '../../../src/analysis';
+export { analyze, arrangeSong, chordName, dropQuiet, extractMelody, keyName, mergeFragments, notesFromModel, removeGhosts, stemSensitivity } from '../../../src/analysis';
 import { notesFromModel, stemSensitivity } from '../../../src/analysis';
 export const stemNotes = (sep: any, s: number) => ({ vocals: notesFromModel(sep.vocals.frames, sep.vocals.onsets, stemSensitivity(s, 'vocals')), bass: notesFromModel(sep.bass.frames, sep.bass.onsets, stemSensitivity(s, 'bass')) });
-export { CH } from '../../../src/analysis';
+export { CH, CLEAN, MEL } from '../../../src/analysis';
 export { onsetEnvelope, BEAT, TEMPO } from '../../../src/tempo';
 export { BASS } from '../../../src/analysis';
 export { CN } from '../../../src/chord-net';

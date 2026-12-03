@@ -108,6 +108,9 @@ export function notesFromModel(frames: number[][], onsets: number[][], sensitivi
  * au-dessus d'une note forte. Une note est retirée si une note plus grave d'une octave, d'une
  * douzième ou de deux octaves démarre en même temps et est au moins aussi forte.
  */
+/** Réglages du nettoyage des notes brutes (ajustés au banc de test) */
+export const CLEAN = { ghostOct: 0.85, ghostOther: 0.7, mergeOnset: 0.78, mergeGap: 0.035, quiet: 0.2 };
+
 export function removeGhosts(raw: RawNote[]): RawNote[] {
   const sorted = [...raw].sort((a, b) => a.time - b.time);
   const ghost = new Set<RawNote>();
@@ -119,7 +122,7 @@ export function removeGhosts(raw: RawNote[]): RawNote[] {
   function check(n: RawNote, m: RawNote) {
     const d = n.midi - m.midi;
     // une harmonique est nettement plus faible que sa fondamentale
-    const ratio = d === 12 ? 0.85 : 0.7;
+    const ratio = d === 12 ? CLEAN.ghostOct : CLEAN.ghostOther;
     if ((d === 12 || d === 19 || d === 24) && (n.amp ?? 1) < (m.amp ?? 1) * ratio && m.dur >= n.dur * 0.5) ghost.add(n);
   }
   return sorted.filter((n) => !ghost.has(n));
@@ -145,8 +148,8 @@ export function mergeFragments(raw: RawNote[]): RawNote[] {
       const n = list[i];
       const gap = n.time - (cur.time + cur.dur);
       // attaque faible = suite de la même note ; attaque forte = note rejouée
-      const weakAttack = n.onset !== undefined ? n.onset < 0.78 : (n.amp ?? 1) <= (cur.amp ?? 1) * 1.08;
-      if (gap < 0.035 && weakAttack) {
+      const weakAttack = n.onset !== undefined ? n.onset < CLEAN.mergeOnset : (n.amp ?? 1) <= (cur.amp ?? 1) * 1.08;
+      if (gap < CLEAN.mergeGap && weakAttack) {
         cur.dur = Math.max(cur.dur, n.time + n.dur - cur.time);
         cur.amp = Math.max(cur.amp ?? 1, n.amp ?? 1);
       } else {
@@ -159,10 +162,10 @@ export function mergeFragments(raw: RawNote[]): RawNote[] {
   return out.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
 
-function dropQuiet(raw: RawNote[]): RawNote[] {
+export function dropQuiet(raw: RawNote[]): RawNote[] {
   if (raw.length < 10) return raw;
   const amps = raw.map((r) => r.amp ?? 0).sort((a, b) => a - b);
-  const floor = amps[Math.floor(amps.length * 0.2)] * 0.9;
+  const floor = amps[Math.floor(amps.length * CLEAN.quiet)] * 0.9;
   return raw.filter((r) => (r.amp ?? 0) >= floor && r.dur >= 0.06);
 }
 
@@ -719,12 +722,24 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
   return Math.max(0, Math.round((t - offset) / step) * step + offset);
 }
 
+/**
+ * Réglages du choix de la mélodie : poids du volume relatif, du registre (aigu), de la durée, bonus
+ * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
+ * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
+ */
+export const MEL = { ampW: 1, regW: 0.3, durW: 0.2, top: 0, thrMix: 0.38, thrStem: 0.28 };
+
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
 export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
   const beat = 60 / bpm;
+  const origOf = new Map<RawNote, RawNote>();
   const q = src
     .filter((n) => n.midi >= (fromStem ? 45 : 52))
-    .map((n) => ({ ...n, time: quantizeTime(n.time, bpm, offset, div) }))
+    .map((n) => {
+      const c = { ...n, time: quantizeTime(n.time, bpm, offset, div) };
+      origOf.set(c, n);
+      return c;
+    })
     .sort((a, b) => a.time - b.time);
   if (!q.length) return [];
   const groups: RawNote[][] = [];
@@ -747,11 +762,20 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
     }
   }
   // une piste séparée est propre : on peut être moins strict ; une piste MIDI est exacte : on garde tout
-  const threshold = keepAll ? -10 : fromStem ? 0.28 : 0.38;
+  const threshold = keepAll ? -10 : fromStem ? MEL.thrStem : MEL.thrMix;
+  // note la plus aiguë parmi celles qui sonnent à son début (mélange seulement)
+  const topOf = new Set<RawNote>();
+  if (!fromStem && MEL.top) {
+    for (const n of src) {
+      const t0 = n.time;
+      if (!src.some((m) => m !== n && m.midi > n.midi && m.time <= t0 + 0.05 && m.time + m.dur > t0 + 0.02)) topOf.add(n);
+    }
+  }
   const base = (n: RawNote) =>
-    ((n.amp ?? 1) / localMax.get(n)!) * 1.0 +
-    0.3 * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
-    0.2 * Math.min(1, n.dur / beat) -
+    ((n.amp ?? 1) / localMax.get(n)!) * MEL.ampW +
+    MEL.regW * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
+    MEL.durW * Math.min(1, n.dur / beat) +
+    (topOf.has(origOf.get(n) ?? n) ? MEL.top : 0) -
     threshold;
 
   // états : chaque note candidate du groupe, ou « rien » (qui garde la dernière hauteur)

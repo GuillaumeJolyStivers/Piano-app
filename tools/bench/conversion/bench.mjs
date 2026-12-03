@@ -16,6 +16,8 @@ for (const kv of (process.env.RSET ?? '').split(';').filter(Boolean)) { const [k
 for (const kv of (process.env.XSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.VOX[k] = JSON.parse(v); }
 for (const kv of (process.env.ASET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.ARR[k] = JSON.parse(v); }
 for (const kv of (process.env.BEATSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BEAT[k] = JSON.parse(v); }
+for (const kv of (process.env.CLSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CLEAN[k] = JSON.parse(v); }
+for (const kv of (process.env.MSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.MEL[k] = JSON.parse(v); }
 // courbe des attaques audio, calculée comme dans l'app (mono 22 050 Hz)
 function fluxOf(dir, name) {
   if (!process.env.NOBT) {
@@ -238,6 +240,32 @@ for (const S of SONGS) {
         const by = {}; for (const n of rawIn) (by[n.inst] ??= []).push(n);
         txt += '\n        par instrument : ' + Object.entries(by).sort((x, y) => y[1].length - x[1].length).slice(0, 6).map(([k, ns]) => { const f = onsetF1(melA, ns, 0.08); return `${k} ${ns.length} (mél. ${pct(f.recall)}, préc. ${pct(f.precision)})`; }).join(' · ');
       }
+    }
+    if (process.env.MELDBG && melA.length) {
+      // mélodie extraite (avant arrangement) : ce qui est manqué, et pourquoi
+      const ex = M.extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, 2, !!a.melodySrc).map(back).filter((n) => n.time > 0.5 && n.time < S.end);
+      const src = (a.melodySrc ?? a.raw).map(back).filter((n) => n.time > 0.5 && n.time < S.end);
+      const fe = onsetF1(melA, ex, 0.12), fh = onsetF1(melA, src, 0.08);
+      { const st = (ns) => pct(onsetF1(melA, ns.filter((n) => n.time > 0.5 && n.time < S.end), 0.08).recall);
+        const m1 = M.mergeFragments(raw), m2 = M.removeGhosts(m1), m3 = M.dropQuiet(m2);
+        txt += `\n        mélodie entendue par étape : brut ${st(raw)} → fragments recollés ${st(m1)} → harmoniques ${st(m2)} → notes faibles ${st(m3)} → analyse ${st(src)}`; }
+      const why = { 'choisie': 0, 'non entendue': 0, 'entendue, octave': 0, 'entendue, plus aiguë choisie': 0, 'entendue, plus grave choisie': 0, 'entendue, rien choisi': 0 };
+      const ranks = { top: 0, notTop: 0, ampMax: 0, ampNot: 0 };
+      for (const r of melA) {
+        const hit = ex.some((e) => Math.abs(e.time - r.time) < 0.12 && e.midi === r.midi);
+        if (hit) { why['choisie']++; continue; }
+        const h = src.find((n) => Math.abs(n.time - r.time) < 0.08 && n.midi === r.midi);
+        if (!h) { why['non entendue']++; continue; }
+        const at = ex.filter((e) => e.time <= r.time + 0.12 && e.time + Math.max(e.dur, 0.1) > r.time - 0.05);
+        if (!at.length) why['entendue, rien choisi']++;
+        else if (at.some((e) => e.midi % 12 === r.midi % 12)) why['entendue, octave']++;
+        else if (at[0].midi > r.midi) why['entendue, plus aiguë choisie']++;
+        else why['entendue, plus grave choisie']++;
+        const sim = src.filter((n) => Math.abs(n.time - h.time) < 0.06);
+        if (sim.every((n) => n.midi <= h.midi)) ranks.top++; else ranks.notTop++;
+        if (sim.every((n) => (n.amp ?? 0) <= (h.amp ?? 0))) ranks.ampMax++; else ranks.ampNot++;
+      }
+      txt += `\n        extraite ${ex.length} notes : F1 ${pct(fe.f1)} (préc. ${pct(fe.precision)}, rappel ${pct(fe.recall)}) ; entendue ${pct(fh.recall)} | ` + Object.entries(why).map(([k, v]) => `${k} ${v}`).join(' · ') + ` | manquées entendues : la plus aiguë ${ranks.top}/${ranks.top + ranks.notTop}, la plus forte ${ranks.ampMax}/${ranks.ampMax + ranks.ampNot}`;
     }
     if (process.env.MDBG && melA.length) {
       const [x0, x1] = process.env.MDBG.split('-').map(Number); const out = [];
