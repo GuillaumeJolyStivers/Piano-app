@@ -316,3 +316,5 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 #export-format label { line-height: 1.4; }
 #export-dialog label.sound { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 #export-dialog label.sound select { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+
+#ed-rec.rec { background: #ff5d73; color: #fff; border-color: #ff5d73; }

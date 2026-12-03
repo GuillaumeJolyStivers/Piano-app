@@ -88,6 +88,8 @@ export class Editor {
   private chordMarks: { start: number; name: string }[] = [];
   private withBacking = true;
   private metronome = false;
+  /** Enregistrement en jouant : début (en temps), touches enfoncées (temps d'appui) */
+  private recording: { from: number; held: Map<number, number>; count: number } | null = null;
   private raf = 0;
   private unsubNote: (() => void) | null = null;
   private lastStep = { at: 0, start: 0 };
@@ -305,7 +307,12 @@ export class Editor {
   // ---------------------------------------------------------------- saisie au piano
 
   private onPianoNote(midi: number, on: boolean, _vel: number) {
-    if (!this.active || !this.stepInput || !on || midi < LO || midi > HI) return;
+    if (!this.active || midi < LO || midi > HI) return;
+    if (this.recording) {
+      this.recordNote(midi, on);
+      return;
+    }
+    if (!this.stepInput || !on) return;
     const now = performance.now();
     // plusieurs touches presque ensemble = un accord, à la même position
     const chord = now - this.lastStep.at < 120;
@@ -336,12 +343,14 @@ export class Editor {
     else this.play();
   }
 
-  private play() {
+  private play(rec = false) {
     const spb = 60 / this.bpm;
-    const from = this.playhead;
+    // enregistrement : depuis le début de la mesure, après une mesure de décompte
+    const from = rec ? Math.floor(this.playhead / this.beatsPerBar + 1e-6) * this.beatsPerBar : this.playhead;
+    const startBeat = rec ? from - this.beatsPerBar : from;
     const todo = this.notes.filter((n) => n.start >= from - 1e-6);
     const back = this.withBacking ? this.backing.filter((b) => b.start >= from - 1e-6) : [];
-    if (!todo.length && !back.length) {
+    if (!rec && !todo.length && !back.length) {
       this.deps.toast('Aucune note à écouter après la tête de lecture.');
       return;
     }
@@ -359,17 +368,64 @@ export class Editor {
       const sound: TrackSound | undefined = t && (t.sound === 'drums' || (this.deps.midiSounds?.() ?? true)) ? t.sound : undefined;
       events.push({ at: b.start, fn: () => out.noteOn(b.midi, Math.round((b.vel ?? 70) * 0.6), b.len * spb, true, sound) });
     }
-    const end = Math.max(...todo.map((n) => n.start + n.len), ...back.map((b) => b.start + b.len));
-    // métronome : un clic par temps, plus fort sur le premier temps de la mesure
-    if (this.metronome) {
-      for (let k = Math.ceil(from - 1e-6); k <= end; k++) {
-        const accent = k % this.beatsPerBar === 0;
+    const end = rec ? Infinity : Math.max(...todo.map((n) => n.start + n.len), ...back.map((b) => b.start + b.len));
+    // métronome : un clic par temps, plus fort sur le premier temps de la mesure (toujours pendant
+    // un enregistrement, décompte compris ; on le prolonge alors de 10 minutes)
+    if (this.metronome || rec) {
+      const last = rec ? from + (600 / spb) : end;
+      for (let k = Math.ceil(startBeat - 1e-6); k <= last; k++) {
+        const accent = (((k % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar) === 0;
         events.push({ at: k, fn: () => out.noteOn(accent ? 76 : 77, accent ? 110 : 75, 0.05, true, 'drums') });
       }
     }
     events.sort((a, b) => a.at - b.at);
-    this.playing = { startBeat: from, t0: performance.now(), timers: [], end, events, next: 0 };
+    this.playing = { startBeat, t0: performance.now(), timers: [], end, events, next: 0 };
+    if (rec) {
+      this.checkpoint();
+      this.recording = { from, held: new Map(), count: 0 };
+    }
     this.schedule();
+    this.syncUi();
+  }
+
+  /** Démarre ou arrête l'enregistrement en jouant */
+  toggleRecord() {
+    if (this.playing) {
+      this.stop();
+      return;
+    }
+    this.selected.clear();
+    this.deps.toast('Une mesure de décompte, puis joue ! Espace pour arrêter.');
+    this.play(true);
+  }
+
+  /** Temps musical actuel de la lecture (précis à la milliseconde) */
+  private nowBeat(): number {
+    const p = this.playing!;
+    return p.startBeat + (performance.now() - p.t0) / 1000 / (60 / this.bpm) - 0.03 / (60 / this.bpm);
+  }
+
+  /** Touche jouée pendant l'enregistrement : la note s'écrit au relâchement, calée sur la grille */
+  private recordNote(midi: number, on: boolean) {
+    const rec = this.recording;
+    if (!rec || !this.playing) return;
+    const beat = this.nowBeat();
+    if (on) {
+      rec.held.set(midi, beat);
+      return;
+    }
+    const t0 = rec.held.get(midi);
+    if (t0 === undefined) return;
+    rec.held.delete(midi);
+    const start = this.snapBeat(t0);
+    if (start < rec.from - 1e-6) return; // joué pendant le décompte
+    const len = Math.max(this.snap, Math.round((beat - t0) / this.snap) * this.snap);
+    // même touche déjà écrite au même endroit (deuxième passage) : on ne la double pas
+    if (this.notes.some((n) => n.midi === midi && Math.abs(n.start - start) < 1e-6)) return;
+    const n = this.addNote(midi, start, len);
+    this.selected.add(n.id);
+    rec.count++;
+    this.dirty = true;
     this.syncUi();
   }
 
@@ -393,7 +449,14 @@ export class Editor {
   stop() {
     if (!this.playing) return;
     this.playing.timers.forEach((t) => clearTimeout(t));
-    this.playhead = this.playing.startBeat;
+    const rec = this.recording;
+    if (rec) {
+      for (const midi of [...rec.held.keys()]) this.recordNote(midi, false);
+      this.recording = null;
+      this.deps.toast(rec.count ? `${rec.count} note${rec.count > 1 ? 's' : ''} enregistrée${rec.count > 1 ? 's' : ''} (Cmd+Z pour annuler).` : 'Aucune note jouée.');
+      if (!rec.count) this.undoStack.pop();
+    }
+    this.playhead = rec ? rec.from : this.playing.startBeat;
     this.playing = null;
     this.deps.out.allOff();
     this.syncUi();
@@ -456,7 +519,10 @@ export class Editor {
     $<HTMLInputElement>('ed-backing').checked = this.withBacking;
     $<HTMLInputElement>('ed-metro').checked = this.metronome;
     $<HTMLSelectElement>('ed-snap').value = String(this.snap);
-    $('ed-play').textContent = this.playing ? '■ Arrêter' : '▶ Écouter';
+    $('ed-play').textContent = this.playing && !this.recording ? '■ Arrêter' : '▶ Écouter';
+    $('ed-rec').textContent = this.recording ? '■ Arrêter l’enregistrement' : '⏺ Enregistrer en jouant';
+    $('ed-rec').classList.toggle('rec', !!this.recording);
+    $<HTMLButtonElement>('ed-play').disabled = !!this.recording;
     const n = this.selected.size;
     for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del']) $<HTMLButtonElement>(id).disabled = !n;
     $<HTMLButtonElement>('ed-undo').disabled = !this.undoStack.length;
@@ -491,6 +557,7 @@ export class Editor {
     $<HTMLSelectElement>('ed-meter').addEventListener('change', (e) => { this.beatsPerBar = Number((e.target as HTMLSelectElement).value); this.dirty = true; this.syncUi(); });
     $<HTMLInputElement>('ed-title').addEventListener('input', () => { this.dirty = true; this.syncUi(); });
     $('ed-play').addEventListener('click', () => this.togglePlay());
+    $('ed-rec').addEventListener('click', () => this.toggleRecord());
     $<HTMLInputElement>('ed-backing').addEventListener('change', (e) => { this.withBacking = (e.target as HTMLInputElement).checked; this.syncUi(); });
     $<HTMLInputElement>('ed-metro').addEventListener('change', (e) => { this.metronome = (e.target as HTMLInputElement).checked; this.syncUi(); });
     $('ed-undo').addEventListener('click', () => this.undo());
@@ -861,10 +928,22 @@ export class Editor {
       ctx.font = '600 11px system-ui, sans-serif';
     }
 
+    // décompte de l'enregistrement : temps restants en grand
+    if (this.recording && this.playing) {
+      const left = this.recording.from - this.nowBeat();
+      if (left > 0) {
+        ctx.fillStyle = 'rgba(255,93,115,0.9)';
+        ctx.font = '800 72px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(Math.ceil(left)), KB_W + (W - KB_W) / 2, RULER_H + (H - RULER_H) / 2);
+        ctx.textAlign = 'left';
+      }
+    }
+
     // tête de lecture
     const px = this.xOf(this.playhead);
     if (px >= KB_W) {
-      ctx.fillStyle = '#ffd34d';
+      ctx.fillStyle = this.recording ? '#ff5d73' : '#ffd34d';
       ctx.fillRect(Math.round(px) - 1, 0, 2, H);
       ctx.beginPath();
       ctx.moveTo(px - 6, 0);
