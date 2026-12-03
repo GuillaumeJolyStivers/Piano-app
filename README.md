@@ -27,11 +27,17 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   mini-carte des 88 touches qui montre où se trouve la zone jouée.
 - **Repérage avant de jouer** : trouver la note la plus grave puis la plus aiguë du morceau,
   avec des indications « plus à gauche / plus à droite ».
-- **16 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano 16-bit style SNES
+- **32 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano 16-bit style SNES
   (échantillons courts à 16 kHz, compression par blocs façon BRR, boucle et écho de console), piano
   électrique, clavecin, guitare acoustique et harpe (cordes pincées par l'algorithme de Karplus-Strong),
-  boîte à musique, marimba, cordes d'orchestre, flûte, orgue, synthés lead et nappe, et des puces sonores
-  rétro : FM 4 opérateurs façon PC-98 (cartes 26K / YM2203 et 86 / YM2608 OPNA) et rétro 8-bit.
+  boîte à musique, marimba, cordes d'orchestre, flûte, orgue, cuivres, basse, synthés lead et nappe.
+  - **Synthwave & darkwave** : supersaw, cuivres synthé années 80, cordes synthé façon Juno (onde pulse
+    qui ondule et chorus stéréo), nappe sombre, pluck d'arpégiateur avec écho, basse synthé analogique,
+    cloches FM façon DX7.
+  - **Ordinateurs et consoles 80-90** : Commodore 64 (SID), ZX Spectrum / PC speaker (1 bit), Atari ST
+    (YM2149, volume par paliers), MSX (table d'onde SCC de Konami), console 8-bit (NES), Game Boy,
+    Amiga (échantillons 8 bits), AdLib / Sound Blaster (FM OPL2 à onde demi-sinus), FM 4 opérateurs
+    façon PC-98 (cartes 26K / YM2203 et 86 / YM2608 OPNA).
   Elles servent à l'accompagnement et, si on le souhaite, aux notes jouées (en baissant le volume du piano).
 - **Score, combos, étoiles**, meilleurs résultats sauvegardés.
 - **Chansons de départ** du niveau 1 au niveau 4.

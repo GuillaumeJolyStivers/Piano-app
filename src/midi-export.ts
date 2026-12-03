@@ -11,6 +11,8 @@ import type { Song } from './types';
 const PROGRAM: Record<Exclude<TrackSound, 'drums'>, number> = {
   grand: 0, snes: 0, epiano: 4, harpsichord: 6, guitar: 24, harp: 46, musicbox: 10, marimba: 12,
   strings: 48, flute: 73, organ: 16, lead: 81, pad: 89, retro: 80, opn26k: 81, opna86: 81, bass: 33, brass: 61,
+  supersaw: 81, synthbrass: 62, polysynth: 50, darkpad: 95, pluck80: 81, synthbass: 38, fmbell: 98,
+  c64: 80, beeper: 80, atarist: 80, gameboy: 80, adlib: 80, amiga: 50, msx: 80,
 };
 
 export function songToMidi(song: Song): Uint8Array {

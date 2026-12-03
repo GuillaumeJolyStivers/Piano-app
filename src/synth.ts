@@ -10,7 +10,9 @@ export type SoundId =
   | 'strings' | 'flute' | 'organ'
   | 'lead' | 'pad' | 'retro'
   | 'bass' | 'brass'
-  | 'opn26k' | 'opna86';
+  | 'supersaw' | 'synthbrass' | 'darkpad' | 'pluck80' | 'synthbass' | 'polysynth' | 'fmbell'
+  | 'opn26k' | 'opna86'
+  | 'c64' | 'beeper' | 'atarist' | 'gameboy' | 'adlib' | 'amiga' | 'msx';
 
 /** Sonorités proposées, rangées par familles dans la liste */
 export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
@@ -29,9 +31,23 @@ export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'bass', label: 'Basse', group: 'Orchestre' },
   { id: 'lead', label: 'Synthé lead', group: 'Synthés' },
   { id: 'pad', label: 'Synthé nappe', group: 'Synthés' },
-  { id: 'opn26k', label: 'FM PC-98 · carte 26K (YM2203)', group: 'Puces sonores rétro' },
-  { id: 'opna86', label: 'FM PC-98 · carte 86 (YM2608 OPNA)', group: 'Puces sonores rétro' },
-  { id: 'retro', label: 'Synthé rétro 8-bit', group: 'Puces sonores rétro' },
+  { id: 'supersaw', label: 'Supersaw (synthwave)', group: 'Synthwave & darkwave' },
+  { id: 'synthbrass', label: 'Cuivres synthé années 80', group: 'Synthwave & darkwave' },
+  { id: 'polysynth', label: 'Cordes synthé (façon Juno)', group: 'Synthwave & darkwave' },
+  { id: 'darkpad', label: 'Nappe sombre (darkwave)', group: 'Synthwave & darkwave' },
+  { id: 'pluck80', label: 'Pluck arpégiateur (avec écho)', group: 'Synthwave & darkwave' },
+  { id: 'synthbass', label: 'Basse synthé analogique', group: 'Synthwave & darkwave' },
+  { id: 'fmbell', label: 'Cloches FM (façon DX7)', group: 'Synthwave & darkwave' },
+  { id: 'c64', label: 'Commodore 64 (SID)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'beeper', label: 'ZX Spectrum / PC speaker (1 bit)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'atarist', label: 'Atari ST (YM2149)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'msx', label: 'MSX (Konami SCC)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'retro', label: 'Console 8-bit (NES)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'gameboy', label: 'Game Boy', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'amiga', label: 'Amiga (échantillons 8 bits)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'adlib', label: 'AdLib / Sound Blaster (OPL2)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'opn26k', label: 'FM PC-98 · carte 26K (YM2203)', group: 'Ordinateurs et consoles 80-90' },
+  { id: 'opna86', label: 'FM PC-98 · carte 86 (YM2608 OPNA)', group: 'Ordinateurs et consoles 80-90' },
 ];
 
 /** Réglages des cordes pincées (Karplus-Strong) */
@@ -70,15 +86,20 @@ export function soundForProgram(program: number): SoundId {
   if (p <= 23) return 'organ'; // orgues, accordéon, harmonica
   if (p === 29 || p === 30) return 'lead'; // guitare saturée
   if (p <= 31) return 'guitar';
+  if (p === 38 || p === 39) return 'synthbass'; // basses synthé
   if (p <= 39) return 'bass';
   if (p === 45 || p === 46) return 'harp'; // pizzicato, harpe
   if (p === 47) return 'marimba'; // timbales
   if (p >= 52 && p <= 54) return 'pad'; // chœurs
+  if (p === 50 || p === 51) return 'polysynth'; // cordes synthé
   if (p <= 55) return 'strings';
+  if (p === 62 || p === 63) return 'synthbrass'; // cuivres synthé
   if (p <= 67) return 'brass'; // cuivres et saxophones
   if (p <= 79) return 'flute'; // hautbois, clarinette, flûtes
   if (p === 80) return 'retro'; // lead carré
   if (p <= 87) return 'lead';
+  if (p === 90) return 'polysynth'; // nappe polysynth
+  if (p === 98) return 'fmbell'; // cristal
   if (p <= 103) return 'pad'; // nappes, effets
   if (p <= 107) return 'guitar'; // sitar, banjo, shamisen, koto
   if (p === 108 || p === 112) return 'musicbox'; // kalimba, clochettes
@@ -88,6 +109,39 @@ export function soundForProgram(program: number): SoundId {
 }
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+
+/** Sortie des puces : résolution du convertisseur (bits) et filtre de sortie (Hz) */
+const CHIPS = {
+  '26k': { bits: 7, lowpass: 9000 }, // YM2203 de la carte 26K (PC-98)
+  '86': { bits: 10, lowpass: 15000 }, // YM2608 de la carte 86 (PC-98)
+  gb: { bits: 5, lowpass: 10000 }, // Game Boy : volumes sur 4 bits
+  amiga: { bits: 8, lowpass: 7000 }, // Amiga : échantillons 8 bits, filtre de sortie
+  opl: { bits: 9, lowpass: 12000 }, // AdLib / Sound Blaster
+  scc: { bits: 8, lowpass: 12000 }, // MSX, puce SCC de Konami
+  ym: { bits: 6, lowpass: 14000 }, // Atari ST, YM2149
+};
+type ChipKind = keyof typeof CHIPS;
+
+/** Onde d'une période (n valeurs) → coefficients de Fourier pour une PeriodicWave (marches comprises) */
+function waveCoefficients(samples: number[], harmonics: number): { re: Float32Array; im: Float32Array } {
+  const n = samples.length;
+  const re = new Float32Array(harmonics + 1);
+  const im = new Float32Array(harmonics + 1);
+  // chaque valeur est tenue pendant 1/n de période (onde en escalier, comme une puce à table d'onde)
+  for (let k = 1; k <= harmonics; k++) {
+    let a = 0;
+    let b = 0;
+    for (let j = 0; j < n; j++) {
+      const t0 = (2 * Math.PI * k * j) / n;
+      const t1 = (2 * Math.PI * k * (j + 1)) / n;
+      a += samples[j] * (Math.sin(t1) - Math.sin(t0));
+      b += samples[j] * (Math.cos(t0) - Math.cos(t1));
+    }
+    re[k] = a / (Math.PI * k);
+    im[k] = b / (Math.PI * k);
+  }
+  return { re, im };
+}
 
 const SOUND_INDEX = new Map<TrackSound, number>(SOUNDS.map((s, i) => [s.id, i + 1]));
 
@@ -303,6 +357,20 @@ export class Synth {
       case 'opna86': voice = this.opn(ctx, midi, v, now, '86'); break;
       case 'bass': voice = this.bass(ctx, midi, v, now); break;
       case 'brass': voice = this.brass(ctx, midi, v, now); break;
+      case 'supersaw': voice = this.supersaw(ctx, midi, v, now); break;
+      case 'synthbrass': voice = this.synthbrass(ctx, midi, v, now); break;
+      case 'polysynth': voice = this.polysynth(ctx, midi, v, now); break;
+      case 'darkpad': voice = this.darkpad(ctx, midi, v, now); break;
+      case 'pluck80': voice = this.pluck80(ctx, midi, v, now); break;
+      case 'synthbass': voice = this.synthbass(ctx, midi, v, now); break;
+      case 'fmbell': voice = this.fmbell(ctx, midi, v, now); break;
+      case 'c64': voice = this.c64(ctx, midi, v, now); break;
+      case 'beeper': voice = this.beeper(ctx, midi, now); break;
+      case 'atarist': voice = this.atarist(ctx, midi, v, now); break;
+      case 'gameboy': voice = this.gameboy(ctx, midi, v, now); break;
+      case 'adlib': voice = this.adlib(ctx, midi, v, now); break;
+      case 'amiga': voice = this.amiga(ctx, midi, v, now); break;
+      case 'msx': voice = this.msx(ctx, midi, v, now); break;
     }
     this.light = false;
     this.voices.set(key, voice);
@@ -841,16 +909,16 @@ export class Synth {
 
   // ---------- Puces FM Yamaha (PC-9801) ----------
 
-  private chipBus = new Map<'26k' | '86', AudioNode>();
+  private chipBus = new Map<ChipKind, AudioNode>();
 
   /**
    * Sortie de la « carte son » : le convertisseur de la YM2203 (carte 26K) a une faible résolution,
    * d'où un son granuleux et des aigus étouffés ; celui de la carte 86 (YM2608) est plus propre.
    */
-  private chip(ctx: BaseAudioContext, kind: '26k' | '86'): AudioNode {
+  private chip(ctx: BaseAudioContext, kind: ChipKind): AudioNode {
     const hit = this.chipBus.get(kind);
     if (hit) return hit;
-    const bits = kind === '26k' ? 7 : 10;
+    const bits = CHIPS[kind].bits;
     const steps = 2 ** (bits - 1);
     const curve = new Float32Array(4096);
     for (let i = 0; i < curve.length; i++) {
@@ -861,7 +929,7 @@ export class Synth {
     crush.curve = curve;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = kind === '26k' ? 9000 : 15000;
+    lp.frequency.value = CHIPS[kind].lowpass;
     lp.Q.value = 0.5;
     crush.connect(lp).connect(this.master!);
     this.chipBus.set(kind, crush);
@@ -1095,6 +1163,442 @@ export class Synth {
     };
     if (note === 46) this.openHat = voice;
     return voice;
+  }
+
+  // ---------- Synthwave & darkwave ----------
+
+  private chorusIn: GainNode | null = null;
+  private waves = new Map<string, PeriodicWave>();
+  private amigaBuf: AudioBuffer | null = null;
+
+  /**
+   * Chorus stéréo (façon Roland Juno) : deux copies du son légèrement retardées, dont le retard
+   * ondule lentement, placées à gauche et à droite. C'est ce qui rend les synthés des années 80 larges.
+   */
+  private chorus(ctx: BaseAudioContext): GainNode {
+    if (this.chorusIn) return this.chorusIn;
+    const inp = ctx.createGain();
+    inp.connect(this.master!);
+    for (const [pan, rate, phase] of [[-0.75, 0.5, 0], [0.75, 0.63, 0.5]] as const) {
+      const d = ctx.createDelay(0.05);
+      d.delayTime.value = 0.011 + phase * 0.004;
+      const lfo = ctx.createOscillator();
+      const depth = ctx.createGain();
+      lfo.frequency.value = rate;
+      depth.gain.value = 0.0035;
+      lfo.connect(depth).connect(d.delayTime);
+      lfo.start();
+      const w = ctx.createGain();
+      w.gain.value = 0.7;
+      const p = ctx.createStereoPanner();
+      p.pan.value = pan;
+      inp.connect(d).connect(w).connect(p).connect(this.master!);
+    }
+    this.chorusIn = inp;
+    return inp;
+  }
+
+  /** Sortie d'une voix vers une destination (chorus, puce…) + envoi de réverbération */
+  private outTo(ctx: BaseAudioContext, dest: AudioNode, reverb: number): GainNode {
+    const g = ctx.createGain();
+    g.connect(dest);
+    if (reverb > 0) g.connect(this.sendBus(ctx, reverb));
+    return g;
+  }
+
+  /** Onde périodique mise en cache (une par contexte) */
+  private wave(ctx: BaseAudioContext, name: string, make: () => { re: Float32Array; im: Float32Array }): PeriodicWave {
+    let w = this.waves.get(name);
+    if (!w) {
+      const { re, im } = make();
+      w = ctx.createPeriodicWave(re, im, { disableNormalization: false });
+      this.waves.set(name, w);
+    }
+    return w;
+  }
+
+  /** Onde carrée de rapport cyclique donné (12,5 %, 25 %…), sans repliement */
+  private pulseWave(ctx: BaseAudioContext, duty: number): PeriodicWave {
+    return this.wave(ctx, `pulse${duty}`, () => {
+      const H = 64;
+      const re = new Float32Array(H + 1);
+      const im = new Float32Array(H + 1);
+      for (let k = 1; k <= H; k++) {
+        re[k] = (2 / (Math.PI * k)) * Math.sin(2 * Math.PI * k * duty);
+        im[k] = (2 / (Math.PI * k)) * (1 - Math.cos(2 * Math.PI * k * duty));
+      }
+      return { re, im };
+    });
+  }
+
+  /**
+   * Onde « pulse » à largeur variable (PWM) : une dent de scie moins la même, décalée dans le temps.
+   * Le décalage (donc la largeur) ondule avec un LFO : le son « bouge », comme sur un Juno ou un SID.
+   */
+  private pwm(ctx: BaseAudioContext, f: number, now: number, dest: AudioNode, duty: number, depth: number, rate: number, detune = 0): AudioScheduledSourceNode[] {
+    const a = ctx.createOscillator();
+    const b = ctx.createOscillator();
+    a.type = b.type = 'sawtooth';
+    a.frequency.value = b.frequency.value = f;
+    a.detune.value = b.detune.value = detune;
+    const inv = ctx.createGain();
+    inv.gain.value = -1;
+    const d = ctx.createDelay(0.1);
+    d.delayTime.value = duty / f;
+    const hp = ctx.createBiquadFilter(); // retire la composante continue de la différence
+    hp.type = 'highpass';
+    hp.frequency.value = 25;
+    a.connect(hp);
+    b.connect(d).connect(inv).connect(hp);
+    hp.connect(dest);
+    const nodes: AudioScheduledSourceNode[] = [a, b];
+    if (depth > 0) {
+      const lfo = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lfo.frequency.value = rate;
+      lg.gain.value = depth / f;
+      lfo.connect(lg).connect(d.delayTime);
+      lfo.start(now);
+      nodes.push(lfo);
+    }
+    a.start(now);
+    b.start(now);
+    return nodes;
+  }
+
+  /** Supersaw : sept dents de scie désaccordées, filtrées et élargies par le chorus. */
+  private supersaw(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(14000, f * 4 + 2500);
+    filter.Q.value = 0.7;
+    const g = this.outTo(ctx, this.chorus(ctx), 0.9);
+    const amp = 0.09 + v * 0.12;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.02);
+    g.gain.setTargetAtTime(amp * 0.85, now + 0.05, 0.3);
+    filter.connect(g);
+    const det = this.light ? [-14, 0, 14] : [-26, -15, -6, 0, 6, 15, 26];
+    const each = ctx.createGain();
+    each.gain.value = 1 / Math.sqrt(det.length);
+    each.connect(filter);
+    const oscs = det.map((c) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = c;
+      o.connect(each);
+      o.start(now);
+      return o;
+    });
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.3) };
+  }
+
+  /** Cuivres synthé : le filtre s'ouvre en gonflant à l'attaque (« brass » des polysynthés 80). */
+  private synthbrass(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 2;
+    filter.frequency.setValueAtTime(f * 1.2, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(14000, f * (5 + v * 4)), now + 0.12);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(10000, f * 3.5), now + 0.6);
+    const g = this.outTo(ctx, this.chorus(ctx), 0.6);
+    const amp = 0.06 + v * 0.08;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.06);
+    g.gain.setTargetAtTime(amp * 0.8, now + 0.1, 0.4);
+    filter.connect(g);
+    const oscs = [-8, 8].map((c) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = c;
+      o.connect(filter);
+      o.start(now);
+      return o;
+    });
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.18) };
+  }
+
+  /** Cordes synthé façon Juno : onde pulse qui ondule (PWM) et chorus, attaque douce. */
+  private polysynth(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(12000, f * 3 + 1500);
+    filter.Q.value = 0.8;
+    const g = this.outTo(ctx, this.chorus(ctx), 0.9);
+    const amp = 0.05 + v * 0.06;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.14);
+    filter.connect(g);
+    const nodes = this.pwm(ctx, f, now, filter, 0.35, this.light ? 0 : 0.12, 0.8);
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.5) };
+  }
+
+  /** Nappe sombre : pulse lente et filtre fermé qui respire, sous-octave, longue réverbération. */
+  private darkpad(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.min(6000, f * 1.6 + 350);
+    filter.Q.value = 3;
+    const g = this.outTo(ctx, this.chorus(ctx), 1.6);
+    const amp = 0.07 + v * 0.07;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.9);
+    filter.connect(g);
+    const nodes = this.pwm(ctx, f, now, filter, 0.3, this.light ? 0 : 0.15, 0.25);
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.value = f / 2;
+    subG.gain.value = 0.5;
+    sub.connect(subG).connect(filter);
+    sub.start(now);
+    nodes.push(sub);
+    if (!this.light) {
+      const lfo = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lfo.frequency.value = 0.12;
+      lg.gain.value = f * 0.5 + 150;
+      lfo.connect(lg).connect(filter.frequency);
+      lfo.start(now);
+      nodes.push(lfo);
+    }
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 1.2) };
+  }
+
+  /** Pluck d'arpégiateur : attaque claquante, filtre qui se referme vite, écho. */
+  private pluck80(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 5;
+    filter.frequency.setValueAtTime(Math.min(16000, f * (8 + v * 8)), now);
+    filter.frequency.setTargetAtTime(f * 1.4, now, 0.09);
+    const g = this.outTo(ctx, this.chorus(ctx), 0.6);
+    const amp = 0.09 + v * 0.1;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(0, now + 0.005, 0.35);
+    if (this.echoSend && !this.light) {
+      const e = ctx.createGain();
+      e.gain.value = 0.5;
+      g.connect(e).connect(this.echoSend);
+    }
+    filter.connect(g);
+    const oscs = (['sawtooth', 'square'] as const).map((type, i) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      o.detune.value = i ? -6 : 6;
+      o.connect(filter);
+      o.start(now);
+      return o;
+    });
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.12) };
+  }
+
+  /** Basse synthé analogique : dent de scie et carré, filtre résonant qui claque puis se referme. */
+  private synthbass(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 7;
+    filter.frequency.setValueAtTime(Math.min(12000, f * (6 + v * 8)), now);
+    filter.frequency.setTargetAtTime(f * 2, now, 0.12);
+    const g = this.out(ctx, 0.05);
+    const amp = 0.1 + v * 0.12;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.004);
+    g.gain.setTargetAtTime(amp * 0.75, now + 0.01, 0.25);
+    filter.connect(g);
+    const oscs = (['sawtooth', 'square'] as const).map((type, i) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      o.detune.value = i ? -7 : 0;
+      o.connect(filter);
+      o.start(now);
+      return o;
+    });
+    return { release: (t, fast) => this.releaseEnv(g, oscs, now, t, fast ? 0.015 : 0.06) };
+  }
+
+  /** Cloches FM façon DX7 : modulateur à un rapport non entier (3,5), son métallique qui s'éteint seul. */
+  private fmbell(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 1.0);
+    const amp = 0.1 + v * 0.12;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(0, now + 0.01, 1.6);
+    const nodes: OscillatorNode[] = [];
+    for (const [ratio, idx, fall, level] of [[3.5, 3.5 + v * 2, 0.5, 1], [1, 1.2, 0.3, 0.5]] as const) {
+      const car = ctx.createOscillator();
+      const mod = ctx.createOscillator();
+      const mg = ctx.createGain();
+      const lv = ctx.createGain();
+      car.frequency.value = f;
+      mod.frequency.value = f * ratio;
+      mg.gain.setValueAtTime(f * ratio * idx, now);
+      mg.gain.setTargetAtTime(f * ratio * idx * 0.15, now + 0.005, fall);
+      lv.gain.value = level;
+      mod.connect(mg).connect(car.frequency);
+      car.connect(lv).connect(g);
+      car.start(now);
+      mod.start(now);
+      nodes.push(car, mod);
+    }
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.8) };
+  }
+
+  // ---------- Ordinateurs et consoles des années 80-90 ----------
+
+  /** Commodore 64 (SID) : onde pulse dont la largeur balaie, filtre résonant analogique. */
+  private c64(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 6;
+    filter.frequency.setValueAtTime(Math.min(12000, f * 10), now);
+    filter.frequency.setTargetAtTime(Math.min(8000, f * 2.5), now, 0.2);
+    const g = this.out(ctx, 0.1);
+    const amp = 0.08 + v * 0.1;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(amp * 0.7, now + 0.01, 0.15);
+    filter.connect(g);
+    const nodes = this.pwm(ctx, f, now, filter, 0.3, 0.15, 3.2);
+    return { release: (t, fast) => this.releaseEnv(g, nodes, now, t, fast ? 0.015 : 0.08) };
+  }
+
+  /** ZX Spectrum / PC speaker : un seul bit, donc un carré sans nuances, ni volume ni filtre. */
+  private beeper(ctx: BaseAudioContext, midi: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.out(ctx, 0);
+    g.gain.setValueAtTime(0.1, now); // 1 bit : la force de la touche ne change rien
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(now);
+    return { release: (t) => this.releaseEnv(g, [o], now, t, 0.003) };
+  }
+
+  /** Atari ST (YM2149) : carré, volume sur 16 paliers qui descend par marches. */
+  private atarist(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.outTo(ctx, this.chip(ctx, 'ym'), 0.05);
+    const top = Math.round(11 + v * 4); // palier de départ (sur 15)
+    // paliers du YM2149 : environ 3 dB chacun
+    const level = (k: number) => 0.34 * Math.pow(10, (-3 * (15 - k)) / 20);
+    for (let i = 0; i <= 4; i++) g.gain.setValueAtTime(level(Math.max(0, top - i)), now + i * 0.06);
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [o], now, t, fast ? 0.01 : 0.04) };
+  }
+
+  /** Game Boy : onde pulse à 25 %, volume sur 4 bits qui décroît par paliers. */
+  private gameboy(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const hp = ctx.createBiquadFilter(); // condensateur de sortie de la console
+    hp.type = 'highpass';
+    hp.frequency.value = 90;
+    hp.connect(this.chip(ctx, 'gb'));
+    const g = this.outTo(ctx, hp, 0.05);
+    const top = Math.round(10 + v * 5);
+    for (let i = 0; i <= 6; i++) g.gain.setValueAtTime(0.018 * Math.max(5, top - i), now + i * 0.07);
+    const o = ctx.createOscillator();
+    o.setPeriodicWave(this.pulseWave(ctx, 0.25));
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [o], now, t, fast ? 0.01 : 0.03) };
+  }
+
+  /**
+   * AdLib / Sound Blaster (Yamaha OPL2) : FM à deux opérateurs ; la porteuse utilise l'onde
+   * « demi-sinus » propre à l'OPL2, d'où ce timbre un peu nasal des jeux PC DOS.
+   */
+  private adlib(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.outTo(ctx, this.chip(ctx, 'opl'), 0.15);
+    const amp = 0.13 + v * 0.14;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(amp * 0.6, now + 0.01, 0.4);
+    const car = ctx.createOscillator();
+    car.setPeriodicWave(
+      this.wave(ctx, 'halfsine', () => {
+        const n = 256;
+        return waveCoefficients(Array.from({ length: n }, (_, i) => Math.max(0, Math.sin((2 * Math.PI * (i + 0.5)) / n))), 48);
+      }),
+    );
+    car.frequency.value = f;
+    const mod = ctx.createOscillator();
+    const mg = ctx.createGain();
+    mod.frequency.value = f * 2;
+    mg.gain.setValueAtTime(f * 2 * (1.6 + v), now);
+    mg.gain.setTargetAtTime(f * 2 * 0.5, now + 0.005, 0.25);
+    mod.connect(mg).connect(car.frequency);
+    car.connect(g);
+    car.start(now);
+    mod.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [car, mod], now, t, fast ? 0.015 : 0.08) };
+  }
+
+  /** Amiga (puce Paula) : un échantillon 8 bits court joué en boucle, au son granuleux et chaud. */
+  private amiga(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    if (!this.amigaBuf) {
+      // une période de 64 valeurs sur 8 bits : timbre de « cordes » des modules de jeux
+      const n = 64;
+      const b = ctx.createBuffer(1, n, 22050);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) {
+        const x = (2 * Math.PI * i) / n;
+        let y = 0;
+        for (let k = 1; k <= 9; k++) y += (Math.sin(k * x) / k) * (k % 2 ? 1 : 0.6);
+        d[i] = Math.round(y * 0.55 * 127) / 128;
+      }
+      this.amigaBuf = b;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = this.amigaBuf;
+    src.loop = true;
+    src.playbackRate.value = (f * 64) / 22050;
+    const g = this.outTo(ctx, this.chip(ctx, 'amiga'), 0.3);
+    const amp = 0.15 + v * 0.18;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.01);
+    g.gain.setTargetAtTime(amp * 0.7, now + 0.02, 0.5);
+    src.connect(g);
+    src.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [src], now, t, fast ? 0.015 : 0.1) };
+  }
+
+  /** MSX (Konami SCC) : table d'onde de 32 valeurs, d'où ce son « en marches d'escalier ». */
+  private msx(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
+    const f = mtof(midi);
+    const g = this.outTo(ctx, this.chip(ctx, 'scc'), 0.1);
+    const amp = 0.14 + v * 0.14;
+    g.gain.setValueAtTime(amp, now);
+    g.gain.setTargetAtTime(amp * 0.75, now + 0.02, 0.3);
+    const o = ctx.createOscillator();
+    o.setPeriodicWave(
+      this.wave(ctx, 'scc', () => {
+        // onde « cuivrée » typique des musiques Konami (32 valeurs signées)
+        const t = [0, 40, 80, 100, 120, 110, 100, 80, 60, 40, 20, 10, 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110, -120, -110, -100, -80, -60, -40, -20, -10];
+        return waveCoefficients(t.map((x) => x / 128), 64);
+      }),
+    );
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(now);
+    return { release: (t, fast) => this.releaseEnv(g, [o], now, t, fast ? 0.015 : 0.04) };
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {
