@@ -199,13 +199,22 @@
           <span class="muted">Sélection :</span>
           <button id="ed-sel-l" class="btn small">→ Main gauche</button>
           <button id="ed-sel-r" class="btn small">→ Main droite</button>
+          <button id="ed-sel-up" class="btn small" title="Monter les notes sélectionnées d'une octave (Maj + ↑)">Octave +</button>
+          <button id="ed-sel-down" class="btn small" title="Descendre les notes sélectionnées d'une octave (Maj + ↓)">Octave −</button>
+          <button id="ed-sel-snap" class="btn small" title="Caler le début et la durée des notes sélectionnées sur la grille">⊞ Caler sur la grille</button>
           <button id="ed-sel-del" class="btn small">🗑 Supprimer</button>
+        </span>
+        <span class="ed-group" title="Glisser dans la règle (en haut) pour sélectionner des mesures">
+          <span class="muted" id="ed-bar-label">Mesures :</span>
+          <button id="ed-bar-ins" class="btn small" title="Insérer une mesure vide à la tête de lecture (la suite recule)">＋ Insérer</button>
+          <button id="ed-bar-dup" class="btn small" title="Recopier les mesures sélectionnées juste après">⧉ Dupliquer</button>
+          <button id="ed-bar-del" class="btn small" title="Supprimer les mesures sélectionnées (la suite avance)">✕ Supprimer</button>
         </span>
       </div>
       <div class="stage"><canvas id="ed-canvas"></canvas></div>
       <p class="ed-help muted">
         Clic : ajouter · glisser une note : déplacer · bord droit : allonger · clic droit : supprimer ·
-        clic sur la règle : tête de lecture · <kbd>Espace</kbd> écouter · flèches : déplacer la sélection
+        clic sur la règle : tête de lecture, glisser sur la règle : choisir des mesures · <kbd>Espace</kbd> écouter ou arrêter · flèches : déplacer la sélection
         (<kbd>Maj</kbd> + ↑↓ : octave) · <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd> copier, coller, dupliquer ·
         <kbd>Cmd</kbd>+<kbd>Z</kbd> annuler · pincer ou <kbd>Cmd</kbd> + molette : zoom
       </p>

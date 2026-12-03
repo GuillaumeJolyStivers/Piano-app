@@ -35,7 +35,14 @@ type Drag =
   | { kind: 'move'; x0: number; y0: number; orig: Map<number, { start: number; midi: number }>; lead: ENote; lastMidi: number }
   | { kind: 'resize'; x0: number; orig: Map<number, number> }
   | { kind: 'band'; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
-  | { kind: 'ruler' };
+  | { kind: 'ruler'; bar: number; moved: boolean; x0: number };
+
+/** État pour « annuler » : notes (copie), accompagnement et accords (tableaux jamais modifiés sur place) */
+interface Snap {
+  notes: string;
+  backing: BNote[];
+  chords: { start: number; name: string }[];
+}
 
 const LO = 21;
 const HI = 108;
@@ -76,8 +83,10 @@ export class Editor {
   private scrollX = 0; // en temps
   private scrollY = 0; // en pixels
   private drag: Drag | null = null;
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
+  private undoStack: Snap[] = [];
+  private redoStack: Snap[] = [];
+  /** Mesures sélectionnées dans la règle [de, à[ (numéros de mesure à partir de 0) */
+  private barSel: { from: number; to: number } | null = null;
   private clipboard: ENote[] = [];
   private dirty = false;
   private source: Song | null = null;
@@ -191,8 +200,8 @@ export class Editor {
 
   // ---------------------------------------------------------------- historique
 
-  private snapshot() {
-    return JSON.stringify(this.notes);
+  private snapshot(): Snap {
+    return { notes: JSON.stringify(this.notes), backing: this.backing, chords: this.chordMarks };
   }
 
   /** À appeler avant chaque modification. */
@@ -203,8 +212,10 @@ export class Editor {
     this.dirty = true;
   }
 
-  private restore(state: string) {
-    this.notes = JSON.parse(state);
+  private restore(state: Snap) {
+    this.notes = JSON.parse(state.notes);
+    this.backing = state.backing;
+    this.chordMarks = state.chords;
     this.nextId = this.notes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
     for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
     this.dirty = true;
@@ -267,6 +278,93 @@ export class Editor {
       n.midi += dMidi;
     }
     if (dMidi && sel.length === 1) this.preview(sel[0].midi);
+    this.syncUi();
+  }
+
+  // ---------------------------------------------------------------- mesures entières
+
+  /** Sélectionne les notes qui commencent dans les mesures choisies dans la règle */
+  private selectBars() {
+    const s = this.barSel;
+    if (!s) return;
+    const a = s.from * this.beatsPerBar;
+    const b = s.to * this.beatsPerBar;
+    this.selected = new Set(this.notes.filter((n) => n.start >= a - 1e-6 && n.start < b - 1e-6).map((n) => n.id));
+    this.syncUi();
+  }
+
+  /**
+   * Décale tout ce qui commence à partir de `at` (notes, accompagnement, accords) de `by` temps.
+   * by < 0 : la plage [at + by, at[ est supprimée avant. Les tableaux sont recréés (« annuler »).
+   */
+  private shiftFrom(at: number, by: number) {
+    const cut = by < 0 ? at + by : at;
+    const inCut = (start: number) => by < 0 && start >= cut - 1e-6 && start < at - 1e-6;
+    const move = (start: number) => (start >= at - 1e-6 ? Math.round((start + by) * 1000) / 1000 : start);
+    // une note qui commence avant la plage supprimée et la traverse est raccourcie
+    const clip = (start: number, len: number) => (by < 0 && start < cut - 1e-6 && start + len > cut ? Math.max(this.snap, cut - start) : len);
+    this.notes = this.notes.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
+    this.backing = this.backing.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
+    this.chordMarks = this.chordMarks.filter((c) => !inCut(c.start)).map((c) => ({ ...c, start: move(c.start) }));
+    for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
+  }
+
+  /** Insère une mesure vide au début de la mesure de la tête de lecture */
+  insertBar() {
+    this.checkpoint();
+    const at = Math.floor(this.playhead / this.beatsPerBar + 1e-6) * this.beatsPerBar;
+    this.shiftFrom(at, this.beatsPerBar);
+    this.barSel = { from: at / this.beatsPerBar, to: at / this.beatsPerBar + 1 };
+    this.selected.clear();
+    this.deps.toast(`Mesure vide insérée (mesure ${at / this.beatsPerBar + 1}).`);
+    this.syncUi();
+  }
+
+  /** Supprime les mesures sélectionnées ; la suite du morceau recule */
+  deleteBars() {
+    const s = this.barSel;
+    if (!s) return;
+    this.checkpoint();
+    const n = s.to - s.from;
+    this.shiftFrom(s.to * this.beatsPerBar, -n * this.beatsPerBar);
+    this.barSel = null;
+    this.selected.clear();
+    this.playhead = s.from * this.beatsPerBar;
+    this.deps.toast(`${n} mesure${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}.`);
+    this.syncUi();
+  }
+
+  /** Recopie les mesures sélectionnées juste après elles-mêmes (refrain répété…) */
+  duplicateBars() {
+    const s = this.barSel;
+    if (!s) return;
+    this.checkpoint();
+    const a = s.from * this.beatsPerBar;
+    const b = s.to * this.beatsPerBar;
+    const len = b - a;
+    const inside = <T extends { start: number }>(x: T) => x.start >= a - 1e-6 && x.start < b - 1e-6;
+    const notes = this.notes.filter(inside);
+    const back = this.backing.filter(inside);
+    const chords = this.chordMarks.filter(inside);
+    this.shiftFrom(b, len);
+    this.selected.clear();
+    for (const n of notes) this.selected.add(this.addNote(n.midi, n.start + len, n.len, n.hand).id);
+    this.backing = [...this.backing, ...back.map((x) => ({ ...x, start: x.start + len }))].sort((x, y) => x.start - y.start);
+    this.chordMarks = [...this.chordMarks, ...chords.map((x) => ({ ...x, start: x.start + len }))].sort((x, y) => x.start - y.start);
+    this.barSel = { from: s.to, to: s.to + (s.to - s.from) };
+    this.deps.toast('Mesures dupliquées à la suite.');
+    this.syncUi();
+  }
+
+  /** Cale le début et la durée des notes sélectionnées sur la grille */
+  quantizeSelected() {
+    const sel = this.selectedNotes();
+    if (!sel.length) return;
+    this.checkpoint();
+    for (const n of sel) {
+      n.start = this.snapBeat(n.start);
+      n.len = Math.max(this.snap, Math.round(n.len / this.snap) * this.snap);
+    }
     this.syncUi();
   }
 
@@ -524,7 +622,10 @@ export class Editor {
     $('ed-rec').classList.toggle('rec', !!this.recording);
     $<HTMLButtonElement>('ed-play').disabled = !!this.recording;
     const n = this.selected.size;
-    for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del']) $<HTMLButtonElement>(id).disabled = !n;
+    for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del', 'ed-sel-up', 'ed-sel-down', 'ed-sel-snap']) $<HTMLButtonElement>(id).disabled = !n;
+    for (const id of ['ed-bar-dup', 'ed-bar-del']) $<HTMLButtonElement>(id).disabled = !this.barSel;
+    const bs = this.barSel;
+    $('ed-bar-label').textContent = bs ? (bs.to - bs.from > 1 ? `Mesures ${bs.from + 1} à ${bs.to} :` : `Mesure ${bs.from + 1} :`) : 'Mesures :';
     $<HTMLButtonElement>('ed-undo').disabled = !this.undoStack.length;
     $<HTMLButtonElement>('ed-redo').disabled = !this.redoStack.length;
     const end = this.notes.reduce((m, x) => Math.max(m, x.start + x.len), 0);
@@ -565,6 +666,12 @@ export class Editor {
     $('ed-sel-r').addEventListener('click', () => this.setSelectionHand('R'));
     $('ed-sel-l').addEventListener('click', () => this.setSelectionHand('L'));
     $('ed-sel-del').addEventListener('click', () => this.deleteSelected());
+    $('ed-sel-up').addEventListener('click', () => this.nudge(0, 12));
+    $('ed-sel-down').addEventListener('click', () => this.nudge(0, -12));
+    $('ed-sel-snap').addEventListener('click', () => this.quantizeSelected());
+    $('ed-bar-ins').addEventListener('click', () => this.insertBar());
+    $('ed-bar-dup').addEventListener('click', () => this.duplicateBars());
+    $('ed-bar-del').addEventListener('click', () => this.deleteBars());
     $('ed-zoom-in').addEventListener('click', () => this.zoom(1.25));
     $('ed-zoom-out').addEventListener('click', () => this.zoom(0.8));
     $('ed-save').addEventListener('click', () => this.save(false));
@@ -625,7 +732,9 @@ export class Editor {
     this.canvas.setPointerCapture(e.pointerId);
     if (y < RULER_H && x >= KB_W) {
       this.playhead = this.snapBeat(this.beatAt(x));
-      this.drag = { kind: 'ruler' };
+      this.drag = { kind: 'ruler', bar: Math.max(0, Math.floor(this.beatAt(x) / this.beatsPerBar)), moved: false, x0: x };
+      this.barSel = null;
+      this.syncUi();
       return;
     }
     if (x < KB_W) {
@@ -686,6 +795,14 @@ export class Editor {
     }
     if (d.kind === 'ruler') {
       this.playhead = this.snapBeat(this.beatAt(x));
+      // glisser sur la règle : sélection de mesures entières
+      const bar = Math.max(0, Math.floor(this.beatAt(x) / this.beatsPerBar));
+      // un petit glissement suffit (même à l'intérieur d'une seule mesure)
+      if (bar !== d.bar || d.moved || Math.abs(x - d.x0) > 6) {
+        d.moved = true;
+        this.barSel = { from: Math.min(bar, d.bar), to: Math.max(bar, d.bar) + 1 };
+        this.selectBars();
+      }
     } else if (d.kind === 'move') {
       const dBeat = Math.round((x - d.x0) / this.pxPerBeat / this.snap) * this.snap;
       const dMidi = Math.round(-(y - d.y0) / this.rowH);
@@ -726,9 +843,11 @@ export class Editor {
     this.drag = null;
     try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* déjà relâché */ }
     if (!d) return;
+    if (d.kind === 'ruler' && d.moved) this.playhead = (this.barSel?.from ?? 0) * this.beatsPerBar;
     if (d.kind === 'resize' || d.kind === 'move') {
       // rien n'a bougé : on retire l'étape d'annulation inutile
-      if (this.undoStack[this.undoStack.length - 1] === this.snapshot()) this.undoStack.pop();
+      const top = this.undoStack[this.undoStack.length - 1];
+      if (top && top.notes === JSON.stringify(this.notes) && top.backing === this.backing && top.chords === this.chordMarks) this.undoStack.pop();
       if (d.kind === 'resize') {
         const sel = this.selectedNotes();
         if (sel.length === 1) this.lastLen = sel[0].len; // la prochaine note aura cette durée
@@ -753,7 +872,7 @@ export class Editor {
     switch (e.key) {
       case ' ': e.preventDefault(); this.togglePlay(); break;
       case 'Delete': case 'Backspace': e.preventDefault(); this.deleteSelected(); break;
-      case 'Escape': this.selected.clear(); this.syncUi(); break;
+      case 'Escape': this.selected.clear(); this.barSel = null; this.syncUi(); break;
       case 'ArrowLeft': case 'ArrowRight': {
         e.preventDefault();
         const dir = e.key === 'ArrowLeft' ? -1 : 1;
@@ -824,6 +943,16 @@ export class Editor {
       ctx.moveTo(x, RULER_H);
       ctx.lineTo(x, H);
       ctx.stroke();
+    }
+
+    // mesures sélectionnées dans la règle
+    if (this.barSel) {
+      const x0 = Math.max(KB_W, this.xOf(this.barSel.from * this.beatsPerBar));
+      const x1 = Math.min(W, this.xOf(this.barSel.to * this.beatsPerBar));
+      if (x1 > x0) {
+        ctx.fillStyle = 'rgba(108,124,255,0.10)';
+        ctx.fillRect(x0, RULER_H, x1 - x0, H - RULER_H);
+      }
     }
 
     // note fantôme sous le crayon
@@ -904,6 +1033,19 @@ export class Editor {
       if (x < KB_W - 1) continue;
       ctx.fillRect(Math.round(x), 0, 1, RULER_H);
       ctx.fillText(String(bar + 1), x + 4, 10);
+    }
+    if (this.barSel) {
+      const x0 = Math.max(KB_W, this.xOf(this.barSel.from * this.beatsPerBar));
+      const x1 = Math.min(W, this.xOf(this.barSel.to * this.beatsPerBar));
+      if (x1 > x0) {
+        ctx.fillStyle = 'rgba(108,124,255,0.55)';
+        ctx.fillRect(x0, 0, x1 - x0, 18);
+        ctx.fillStyle = '#ffffff';
+        for (let bar = this.barSel.from; bar < this.barSel.to; bar++) {
+          const x = this.xOf(bar * this.beatsPerBar);
+          if (x >= KB_W - 1 && x < W) ctx.fillText(String(bar + 1), x + 4, 10);
+        }
+      }
     }
     ctx.fillStyle = '#9aa1c7';
     ctx.fillText('Mesure', 8, 10);

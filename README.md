@@ -44,8 +44,13 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 - **Chansons de départ** du niveau 1 au niveau 4.
 - **Éditeur de morceaux** (« piano roll ») : corriger un morceau converti ou en écrire un de zéro.
   Crayon pour ajouter, glisser pour déplacer ou allonger, sélection par cadre, copier/coller/dupliquer,
-  annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture, et saisie au piano
-  (les notes et accords joués s'écrivent à la tête de lecture). Les chansons fournies sont modifiées en copie.
+  annuler/rétablir, tempo et mesure réglables, écoute depuis la tête de lecture (avec métronome),
+  saisie au piano note par note, et **enregistrement en jouant** (une mesure de décompte, puis ce qui
+  est joué s'écrit en direct, calé sur la grille). L'accompagnement du morceau apparaît en gris et les
+  accords au-dessus, pour corriger la mélodie dans son contexte ; on peut l'entendre pendant l'écoute.
+  Outils de correction : octave ±, caler sur la grille, et mesures entières choisies dans la règle
+  (insérer, dupliquer, supprimer : l'accompagnement et les accords suivent). Les chansons fournies sont
+  modifiées en copie.
 - **Accompagnement pour chanter** (depuis un MP3 ou un MIDI) : au lieu de la mélodie, l'app écrit une
   partie de piano à partir des accords détectés, dans l'un des 13 styles (accords tenus, blanches,
   ballade, arpèges main gauche ou droite, pop syncopée 3-3-2, croches rock, triolets soul, basse
