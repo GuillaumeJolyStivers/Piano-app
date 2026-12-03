@@ -4,8 +4,9 @@ import { InputManager } from './input';
 import { buildMidiSong, guessRoles, parseMidiFile, type MidiDifficulty, type ParsedMidi, type TrackRole } from './midi-import';
 import { BUILTIN_SONGS } from './songs';
 import { LESSONS, LEVELS, type Lesson } from './lessons';
-import { loadBest, loadMuted, loadSettings, loadUserSongs, saveBest, saveMuted, saveSettings, saveUserSongs } from './storage';
-import { SOUNDS, Synth, type SoundId } from './synth';
+import { loadBest, loadCustomSounds, loadMuted, loadSettings, loadUserSongs, saveBest, saveMuted, saveSettings, saveUserSongs } from './storage';
+import { allSounds, setCustomSounds, soundExists, Synth, type SoundId } from './synth';
+import { SoundEditor } from './sound-editor';
 import { AppOutput } from './output';
 import { ACCOMP_STYLES, type AccompStyle } from './accomp';
 import { conversionEnded, conversionStarted, releaseModels } from './models';
@@ -20,7 +21,9 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const input = new InputManager();
 const synth = new Synth();
 let settings: Settings = loadSettings();
-if (!SOUNDS.some((s) => s.id === settings.sound)) settings.sound = 'grand';
+// sons créés dans l'éditeur de sons : connus du synthé dès le départ
+setCustomSounds(loadCustomSounds());
+if (!soundExists(settings.sound)) settings.sound = 'grand';
 synth.setSound(settings.sound);
 const appOut = new AppOutput(synth, input);
 appOut.usePiano = settings.pianoOut;
@@ -641,11 +644,47 @@ $('convert-form').addEventListener('submit', async (e) => {
 
 // ---------------- Jeu ----------------
 
-function show(screen: 'library' | 'game' | 'editor') {
-  $('library').classList.toggle('active', screen === 'library');
-  $('game').classList.toggle('active', screen === 'game');
-  $('editor').classList.toggle('active', screen === 'editor');
+type Screen = 'library' | 'game' | 'editor' | 'sounds';
+let screenNow: Screen = 'library';
+function show(screen: Screen) {
+  screenNow = screen;
+  for (const id of ['library', 'game', 'editor', 'sounds'] as const) $(id).classList.toggle('active', screen === id);
 }
+
+// ---------------- Éditeur de sons ----------------
+
+let soundsFrom: Screen = 'library';
+const soundEditor = new SoundEditor({
+  synth,
+  input,
+  toast,
+  onChange: () => refreshSoundSelects(),
+  currentSound: () => (screenNow === 'game' || soundsFrom === 'game') && current?.sound && soundExists(current.sound) ? current.sound : settings.sound,
+  onClose: () => {
+    soundEditor.close();
+    show(soundsFrom);
+    if (soundsFrom === 'library') renderLibrary();
+    if (soundsFrom === 'game') startGame();
+  },
+});
+
+/** Ouvre l'éditeur de sons depuis l'écran actuel (on y revient ensuite) */
+function openSounds(id?: string) {
+  // depuis le jeu : la partie s'arrête (elle reprend du début au retour, avec le nouveau son)
+  if (screenNow === 'game') {
+    game?.destroy();
+    game = null;
+  }
+  soundsFrom = screenNow;
+  show('sounds');
+  soundEditor.open(id);
+}
+$('open-sounds').addEventListener('click', () => openSounds());
+$('game-sounds').addEventListener('click', () => {
+  const v = $<HTMLSelectElement>('opt-sound').value;
+  openSounds(v.startsWith('c:') ? v : undefined);
+});
+$('ed-sheet-newsound').addEventListener('click', () => openSounds(editor.currentSheetSound()));
 
 // ---------------- Éditeur ----------------
 
@@ -726,7 +765,7 @@ function startGame() {
   game?.destroy();
   ['overlay-end', 'overlay-pause'].forEach((id) => $(id).classList.add('hidden'));
   // son propre au morceau (feuille jouée au clavier dans l'éditeur), sinon le son choisi
-  const songSound = current.sound && SOUNDS.some((s) => s.id === current!.sound) ? current.sound : settings.sound;
+  const songSound = current.sound && soundExists(current.sound) ? current.sound : settings.sound;
   synth.setSound(songSound);
   $<HTMLSelectElement>('opt-sound').value = songSound;
   game = new Game($<HTMLCanvasElement>('canvas'), current, { ...settings }, input, synth, appOut, onHud, onEnd, demo);
@@ -812,7 +851,7 @@ function onEnd(r: GameResult) {
 // ---------------- Réglages ----------------
 
 // ---------- Menu des pistes d'accompagnement (MIDI) ----------
-const soundLabel = (s?: string) => (!s ? 'Son du jeu' : s === 'drums' ? 'Batterie' : SOUNDS.find((x) => x.id === s)?.label ?? s);
+const soundLabel = (s?: string) => (!s ? 'Son du jeu' : s === 'drums' ? 'Batterie' : allSounds().find((x) => x.id === s)?.label ?? 'son supprimé');
 
 function renderTracksMenu() {
   const tracks = current?.tracks ?? [];
@@ -1094,13 +1133,25 @@ codecSel().addEventListener('change', () => fillCodecOptions());
 qualitySel().addEventListener('change', () => void fillContainers());
 containerSel().addEventListener('change', () => void updateExportInfo());
 $('export-accomp').addEventListener('change', () => void updateExportInfo());
-{
-  const sel = $<HTMLSelectElement>('export-sound');
-  const groups = [...new Set(SOUNDS.map((s) => s.group))];
-  sel.innerHTML = groups
-    .map((g) => `<optgroup label="${g}">` + SOUNDS.filter((s) => s.group === g).map((s) => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>')
-    .join('');
+/** Liste des sons rangée par familles (« Mes sons » à la fin) */
+function soundOptions(): string {
+  const list = allSounds();
+  const groups = [...new Set(list.map((s) => s.group))];
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return groups.map((g) => `<optgroup label="${esc(g)}">` + list.filter((s) => s.group === g).map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join('') + '</optgroup>').join('');
 }
+
+/** Menus de sons à jour (après la création ou la suppression d'un son) */
+function refreshSoundSelects() {
+  for (const id of ['opt-sound', 'export-sound']) {
+    const sel = $<HTMLSelectElement>(id);
+    const v = sel.value;
+    sel.innerHTML = soundOptions();
+    sel.value = soundExists(v) ? v : settings.sound;
+  }
+  editor.refreshSounds();
+}
+$<HTMLSelectElement>('export-sound').innerHTML = soundOptions();
 $('export-cancel').addEventListener('click', () => {
   if (!exporting) $<HTMLDialogElement>('export-dialog').close();
 });
@@ -1159,15 +1210,7 @@ $('export-form').addEventListener('submit', async (e) => {
 {
   const sel = $<HTMLSelectElement>('opt-sound');
   // liste rangée par familles
-  const groups = [...new Set(SOUNDS.map((s) => s.group))];
-  sel.innerHTML = groups
-    .map(
-      (g) =>
-        `<optgroup label="${g}">` +
-        SOUNDS.filter((s) => s.group === g).map((s) => `<option value="${s.id}">${s.label}</option>`).join('') +
-        '</optgroup>',
-    )
-    .join('');
+  sel.innerHTML = soundOptions();
   sel.addEventListener('change', () => {
     const id = sel.value as SoundId;
     updateSettings({ sound: id });

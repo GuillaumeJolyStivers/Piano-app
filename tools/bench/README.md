@@ -69,6 +69,6 @@ node tools/bench/ui/demo.cjs tools/bench/data
 
 Les tests de l'interface utilisent Playwright (`NODE_PATH=$(npm root -g)` s'il est installé globalement).
 
-`demo`, `editor`, `lessons-ui`, `kb`, `kb3`, `fullkb`, `controls`, `export-all`, `sounds` (chaque sonorité exportée : niveau, saturation, timbre), `live-level` (niveau en direct pendant l'écoute, sonorité par sonorité) n'utilisent que les
+`demo`, `editor`, `lessons-ui`, `kb`, `kb3`, `fullkb`, `controls`, `export-all`, `sounds` (chaque sonorité exportée : niveau, saturation, timbre), `sound-editor` (éditeur de sons : modèles, Mes sons, jeu, feuilles, export), `live-level` (niveau en direct pendant l'écoute, sonorité par sonorité) n'utilisent que les
 morceaux fournis avec l'app ; `midi-ui`, `tracks`, `conv2`, `accomp-ui`, `midi-acc-ui` ont besoin des
 fichiers du dossier de données.

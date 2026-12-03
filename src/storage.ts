@@ -1,8 +1,25 @@
+import type { Patch } from './synth';
 import { DEFAULT_SETTINGS, type Settings, type Song } from './types';
 
 const K_SONGS = 'pr.songs.v1';
 const K_BEST = 'pr.best.v1';
 const K_SETTINGS = 'pr.settings.v1';
+const K_SOUNDS = 'pr.sounds.v1';
+
+/** Sons créés dans l'éditeur de sons */
+export interface CustomSound {
+  id: string; // « c:… »
+  name: string;
+  patch: Patch;
+}
+
+export function loadCustomSounds(): CustomSound[] {
+  return read<CustomSound[]>(K_SOUNDS, []).filter((x) => x && typeof x.id === 'string' && x.id.startsWith('c:'));
+}
+
+export function saveCustomSounds(list: CustomSound[]): boolean {
+  return write(K_SOUNDS, list);
+}
 
 function read<T>(key: string, fallback: T): T {
   try {

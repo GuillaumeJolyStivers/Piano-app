@@ -9,7 +9,7 @@ import type { InputManager } from './input';
 import { frName, isBlack, octave } from './notes';
 import type { AppOutput } from './output';
 import { loadMuted } from './storage';
-import { SOUNDS, type SoundId, type TrackSound } from './synth';
+import { allSounds, type SoundId, type TrackSound } from './synth';
 import type { BackingNote, BackingTrack, Hand, Note, Song } from './types';
 
 interface ENote {
@@ -824,7 +824,7 @@ export class Editor {
         label.textContent = `${i === this.played ? '🎹 ' : ''}${sh.name}`;
         const snd = document.createElement('span');
         snd.className = 'snd';
-        snd.textContent = sh.sound === 'drums' ? 'Batterie' : sh.sound ? SOUNDS.find((x) => x.id === sh.sound)?.label ?? sh.sound : 'son du jeu';
+        snd.textContent = sh.sound === 'drums' ? 'Batterie' : sh.sound ? allSounds().find((x) => x.id === sh.sound)?.label ?? 'son supprimé' : 'son du jeu';
         const mute = document.createElement('span');
         mute.className = 'mute';
         mute.textContent = sh.muted ? '🔇' : '🔊';
@@ -843,13 +843,28 @@ export class Editor {
     $<HTMLButtonElement>('ed-sheet-del').disabled = this.sheets.length < 2;
   }
 
-  private bindSheets() {
+  /** Son de la feuille affichée, s'il a été créé dans l'éditeur de sons (pour le modifier) */
+  currentSheetSound(): string | undefined {
+    const s = this.active ? this.sheets[this.cur].sound : null;
+    return s && s.startsWith('c:') ? s : undefined;
+  }
+
+  /** Liste des sons de la feuille (après la création d'un son) */
+  refreshSounds() {
     const sel = $<HTMLSelectElement>('ed-sheet-sound');
-    const groups = [...new Set(SOUNDS.map((x) => x.group))];
+    const list = allSounds();
+    const groups = [...new Set(list.map((x) => x.group))];
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     sel.innerHTML =
       '<option value="">Son choisi dans le jeu</option>' +
-      groups.map((g) => `<optgroup label="${g}">` + SOUNDS.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${x.label}</option>`).join('') + '</optgroup>').join('') +
+      groups.map((g) => `<optgroup label="${esc(g)}">` + list.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('') + '</optgroup>').join('') +
       '<optgroup label="Percussions"><option value="drums">Batterie (notes = instruments de batterie)</option></optgroup>';
+    if (this.active) this.syncUi();
+  }
+
+  private bindSheets() {
+    const sel = $<HTMLSelectElement>('ed-sheet-sound');
+    this.refreshSounds();
     sel.addEventListener('change', () => {
       this.setSheetSound(sel.value);
       sel.blur();

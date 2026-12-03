@@ -25,6 +25,7 @@
               <input id="audio-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg" hidden />
             </label>
             <button type="button" id="create-song" class="btn">✏️ Créer un morceau</button>
+            <button type="button" id="open-sounds" class="btn" title="Créer tes propres sonorités : synthé, puce rétro, cloches…">🎛 Créer un son</button>
             <label class="btn">
               📄 Importer un fichier MIDI…
               <input id="midi-file" type="file" accept=".mid,.midi,audio/midi" hidden />
@@ -100,6 +101,7 @@
           </div>
         </div>
         <label class="sound">Son <select id="opt-sound"></select> <span id="sound-state" class="muted"></span></label>
+        <button id="game-sounds" class="btn small" title="Créer ou modifier tes sons">🎛</button>
         <label class="toggle" title="L'app joue aussi le son des touches que tu enfonces"><input type="checkbox" id="opt-mysound" /> Son de l'app pour mes notes</label>
         <label class="toggle"><input type="checkbox" id="opt-pianoout" /> 🎹 Faire jouer le piano</label>
         <label class="toggle" title="Montrer toutes les touches de ton clavier, au lieu de zoomer sur les notes du morceau"><input type="checkbox" id="opt-full" /> Afficher le clavier complet</label>
@@ -215,6 +217,7 @@
         <button id="ed-sheet-add" class="btn small" title="Nouvelle feuille, avec son propre son">＋ Feuille</button>
         <label class="sound">Son de la feuille <select id="ed-sheet-sound"></select></label>
         <button id="ed-sheet-play" class="btn small" title="Les notes de cette feuille seront celles à jouer au clavier dans le jeu ; les autres feuilles accompagnent">🎹 Jouer celle-ci au clavier</button>
+        <button id="ed-sheet-newsound" class="btn small" title="Créer un son pour cette feuille">🎛 Créer un son</button>
         <button id="ed-sheet-rename" class="btn small">✎ Renommer</button>
         <button id="ed-sheet-del" class="btn small">🗑 Supprimer la feuille</button>
       </div>
@@ -264,6 +267,38 @@
         </div>
       </form>
     </dialog>
+
+    <!-- Éditeur de sons -->
+    <section id="sounds" class="screen">
+      <header class="game-bar">
+        <button id="snd-back" class="btn small">← Retour</button>
+        <input id="snd-name" class="ed-title" maxlength="40" placeholder="Nom du son" />
+        <span id="snd-status" class="muted ed-status"></span>
+        <button id="snd-demo" class="btn small">▶ Écouter</button>
+        <button id="snd-save" class="btn small primary">💾 Enregistrer le son</button>
+      </header>
+      <div class="snd-main">
+        <aside class="snd-side">
+          <h3>Mes sons</h3>
+          <div id="snd-mine" class="snd-list"></div>
+          <div class="snd-actions">
+            <button id="snd-dup" class="btn small">⧉ Copier</button>
+            <button id="snd-delete" class="btn small">🗑 Supprimer</button>
+          </div>
+          <h3>Partir d'un modèle</h3>
+          <div id="snd-presets" class="snd-list"></div>
+          <button id="snd-random" class="btn small">🎲 Surprise !</button>
+        </aside>
+        <div class="snd-work">
+          <div id="snd-panels" class="snd-panels"></div>
+          <div class="snd-play">
+            <canvas id="snd-scope"></canvas>
+            <div id="snd-keys" class="snd-keys"></div>
+            <p class="muted small">Joue sur ton piano (baisse son volume pour n'entendre que ce son) ou clique sur les touches. Tes sons enregistrés apparaissent dans « Mes sons », partout où l'on choisit un son.</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Téléchargement d'un morceau (partition MIDI ou enregistrement audio) -->
     <dialog id="export-dialog">

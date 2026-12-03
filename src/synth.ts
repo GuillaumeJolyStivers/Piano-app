@@ -3,7 +3,8 @@
  * Sert à l'accompagnement (main non travaillée) et, si activé, au son des touches jouées.
  */
 
-export type SoundId =
+/** Sonorités intégrées à l'app */
+export type BuiltinSoundId =
   | 'grand' | 'snes' | 'epiano' | 'harpsichord'
   | 'guitar' | 'harp'
   | 'musicbox' | 'marimba'
@@ -14,8 +15,11 @@ export type SoundId =
   | 'opn26k' | 'opna86'
   | 'c64' | 'beeper' | 'atarist' | 'gameboy' | 'adlib' | 'amiga' | 'msx';
 
+/** Sonorité : intégrée, ou créée dans l'éditeur de sons (« c:… ») */
+export type SoundId = BuiltinSoundId | `c:${string}`;
+
 /** Sonorités proposées, rangées par familles dans la liste */
-export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
+export const SOUNDS: { id: BuiltinSoundId; label: string; group: string }[] = [
   { id: 'grand', label: 'Piano à queue', group: 'Claviers' },
   { id: 'epiano', label: 'Piano électrique', group: 'Claviers' },
   { id: 'harpsichord', label: 'Clavecin', group: 'Claviers' },
@@ -49,6 +53,100 @@ export const SOUNDS: { id: SoundId; label: string; group: string }[] = [
   { id: 'opn26k', label: 'FM PC-98 · carte 26K (YM2203)', group: 'Ordinateurs et consoles 80-90' },
   { id: 'opna86', label: 'FM PC-98 · carte 86 (YM2608 OPNA)', group: 'Ordinateurs et consoles 80-90' },
 ];
+
+// ---------------------------------------------------------------------------
+// Sons créés dans l'éditeur de sons
+// ---------------------------------------------------------------------------
+
+export type PatchWave = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse25' | 'pulse12' | 'halfsine';
+
+/** Réglages d'un son créé : deux ondes (+ voix superposées, sous-octave, souffle), FM, filtre, enveloppes, effets */
+export interface Patch {
+  wave1: PatchWave;
+  oct1: number;
+  level1: number;
+  /** voix superposées de l'onde 1 (1 à 7) et leur écart (cents) */
+  unison: number;
+  spread: number;
+  wave2: PatchWave | 'none';
+  oct2: number;
+  detune2: number;
+  mix2: number;
+  sub: number;
+  noise: number;
+  /** modulation de fréquence (son métallique, cloches) */
+  fm: number;
+  fmRatio: number;
+  filter: 'lowpass' | 'highpass' | 'bandpass';
+  /** brillance 0..1 (80 Hz à 16 kHz) */
+  cutoff: number;
+  reso: number;
+  /** ouverture du filtre à l'attaque (0..1) et sa durée (s) */
+  fenv: number;
+  fdecay: number;
+  attack: number;
+  decay: number;
+  sustain: number;
+  release: number;
+  vibRate: number;
+  /** vibrato en demi-tons */
+  vibDepth: number;
+  vibDelay: number;
+  /** glissement de hauteur à l'attaque (demi-tons) et sa durée */
+  drop: number;
+  dropTime: number;
+  chorus: number;
+  echo: number;
+  reverb: number;
+  /** résolution de sortie : 16 = propre, moins = son de puce granuleux */
+  bits: number;
+  volume: number;
+}
+
+export const DEFAULT_PATCH: Patch = {
+  wave1: 'square', oct1: 0, level1: 1, unison: 1, spread: 12,
+  wave2: 'none', oct2: 0, detune2: 7, mix2: 0.5, sub: 0, noise: 0,
+  fm: 0, fmRatio: 2,
+  filter: 'lowpass', cutoff: 0.8, reso: 1, fenv: 0, fdecay: 0.3,
+  attack: 0.005, decay: 0.3, sustain: 0.8, release: 0.15,
+  vibRate: 5.5, vibDepth: 0, vibDelay: 0.3, drop: 0, dropTime: 0.1,
+  chorus: 0, echo: 0, reverb: 0.3, bits: 16, volume: 0.8,
+};
+
+/** Modèles de départ de l'éditeur de sons */
+export const PATCH_PRESETS: { name: string; patch: Partial<Patch> }[] = [
+  { name: 'Carré simple', patch: {} },
+  { name: 'Lead synthwave', patch: { wave1: 'sawtooth', unison: 5, spread: 18, cutoff: 0.75, reso: 2, fenv: 0.3, fdecay: 0.3, attack: 0.01, decay: 0.3, sustain: 0.8, release: 0.25, vibDepth: 0.15, vibDelay: 0.4, chorus: 0.6, echo: 0.25, reverb: 0.5 } },
+  { name: 'Nappe douce', patch: { wave1: 'sawtooth', unison: 3, spread: 14, wave2: 'sawtooth', detune2: 12, mix2: 0.6, cutoff: 0.5, attack: 1.2, decay: 1, sustain: 1, release: 1.5, chorus: 0.8, reverb: 1 } },
+  { name: 'Basse qui claque', patch: { wave1: 'sawtooth', wave2: 'square', oct2: 0, detune2: -6, mix2: 0.6, sub: 0.5, cutoff: 0.25, reso: 8, fenv: 0.7, fdecay: 0.15, attack: 0.003, decay: 0.25, sustain: 0.6, release: 0.08, reverb: 0.05 } },
+  { name: 'Cloche FM', patch: { wave1: 'sine', fm: 4, fmRatio: 3.5, cutoff: 1, attack: 0.001, decay: 1.5, sustain: 0, release: 1, reverb: 0.8 } },
+  { name: 'Laser 8-bit', patch: { wave1: 'square', drop: 24, dropTime: 0.15, bits: 5, attack: 0.001, decay: 0.25, sustain: 0, release: 0.05, reverb: 0.1 } },
+  { name: 'Orgue rétro', patch: { wave1: 'sine', wave2: 'sine', oct2: 1, detune2: 0, mix2: 0.6, sub: 0.4, cutoff: 1, sustain: 1, attack: 0.01, release: 0.08, vibDepth: 0.1, vibRate: 6, reverb: 0.4 } },
+  { name: 'Pluck', patch: { wave1: 'sawtooth', cutoff: 0.2, reso: 4, fenv: 0.9, fdecay: 0.15, attack: 0.001, decay: 0.4, sustain: 0, release: 0.2, echo: 0.3, reverb: 0.4 } },
+  { name: 'Vent', patch: { wave1: 'sine', level1: 0.25, noise: 1, filter: 'bandpass', cutoff: 0.6, reso: 1.5, attack: 0.25, sustain: 1, release: 0.8, reverb: 0.8, volume: 1 } },
+];
+
+/** Sons créés (identifiant « c:… » → nom et réglages), partagés par tous les synthés (export compris) */
+const customSounds = new Map<string, { name: string; patch: Patch }>();
+
+export function setCustomSounds(list: { id: string; name: string; patch: Patch }[]) {
+  customSounds.clear();
+  for (const x of list) customSounds.set(x.id, { name: x.name, patch: { ...DEFAULT_PATCH, ...x.patch } });
+}
+
+/** Réglages d'un son en cours de création (écouté en direct dans l'éditeur de sons) */
+export function setEditingPatch(patch: Patch) {
+  customSounds.set('c:__edit', { name: 'Son en cours', patch });
+}
+
+/** Toutes les sonorités : intégrées, puis « Mes sons » */
+export function allSounds(): { id: SoundId; label: string; group: string }[] {
+  const mine = [...customSounds.entries()].filter(([id]) => id !== 'c:__edit').map(([id, x]) => ({ id: id as SoundId, label: x.name, group: 'Mes sons' }));
+  return [...SOUNDS, ...mine];
+}
+
+export const soundExists = (id: string) => SOUNDS.some((s) => s.id === id) || (id.startsWith('c:') && customSounds.has(id));
+export const customPatch = (id: string): Patch | undefined => customSounds.get(id)?.patch;
 
 /** Réglages des cordes pincées (Karplus-Strong) */
 const PLUCK = {
@@ -144,6 +242,14 @@ function waveCoefficients(samples: number[], harmonics: number): { re: Float32Ar
 }
 
 const SOUND_INDEX = new Map<TrackSound, number>(SOUNDS.map((s, i) => [s.id, i + 1]));
+/** Numéro d'une sonorité (voix séparées par sonorité) ; sons créés : d'après leur identifiant */
+function soundIndex(s: TrackSound): number {
+  const k = SOUND_INDEX.get(s);
+  if (k !== undefined) return k;
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return 100 + (h % 1000);
+}
 
 // Échantillons : une note sur trois, de Do1 à Do8 (voir scripts/copy-assets.mjs)
 const SAMPLE_NAMES = ['C', 'Ds', 'Fs', 'A'];
@@ -306,7 +412,7 @@ export class Synth {
     const sound = opts.sound ?? this.sound;
     // une autre sonorité que celle de l'app (instrument d'une piste MIDI) : voix à part, pour ne pas
     // couper la même note jouée par un autre instrument
-    const key = opts.sound && opts.sound !== this.sound ? midi + 128 * (SOUND_INDEX.get(opts.sound) ?? 0) : midi;
+    const key = opts.sound && opts.sound !== this.sound ? midi + 128 * soundIndex(opts.sound) : midi;
     // hors ligne, toutes les notes sont placées d'avance : la note précédente de même hauteur
     // est relâchée à l'instant de la nouvelle, pas tout de suite
     const now = opts.at ?? ctx.currentTime;
@@ -371,6 +477,9 @@ export class Synth {
       case 'adlib': voice = this.adlib(ctx, midi, v, now); break;
       case 'amiga': voice = this.amiga(ctx, midi, v, now); break;
       case 'msx': voice = this.msx(ctx, midi, v, now); break;
+      default:
+        // son créé dans l'éditeur de sons (introuvable : piano doux)
+        voice = customSounds.has(sound) ? this.custom(ctx, midi, v, now, customSounds.get(sound)!.patch) : this.softPiano(ctx, midi, v, now);
     }
     this.light = false;
     this.voices.set(key, voice);
@@ -1599,6 +1708,185 @@ export class Synth {
     o.connect(g);
     o.start(now);
     return { release: (t, fast) => this.releaseEnv(g, [o], now, t, fast ? 0.015 : 0.04) };
+  }
+
+  // ---------- Sons créés (éditeur de sons) ----------
+
+  private crushBus = new Map<number, AudioNode>();
+  private loopNoise: AudioBuffer | null = null;
+  private analyserNode: AnalyserNode | null = null;
+
+  /** Analyseur branché sur la sortie (oscilloscope de l'éditeur de sons) */
+  tap(): AnalyserNode {
+    const ctx = this.ensure();
+    if (!this.analyserNode) {
+      this.analyserNode = ctx.createAnalyser();
+      this.analyserNode.fftSize = 2048;
+      this.master!.connect(this.analyserNode);
+    }
+    return this.analyserNode;
+  }
+
+  /** Sortie à résolution réduite (son de puce) : une par nombre de bits */
+  private crusher(ctx: BaseAudioContext, bits: number): AudioNode {
+    const hit = this.crushBus.get(bits);
+    if (hit) return hit;
+    const steps = 2 ** (bits - 1);
+    const curve = new Float32Array(4096);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.round(x * steps) / steps;
+    }
+    const sh = ctx.createWaveShaper();
+    sh.curve = curve;
+    sh.connect(this.master!);
+    this.crushBus.set(bits, sh);
+    return sh;
+  }
+
+  private halfSine(ctx: BaseAudioContext): PeriodicWave {
+    return this.wave(ctx, 'halfsine', () => {
+      const n = 256;
+      return waveCoefficients(Array.from({ length: n }, (_, i) => Math.max(0, Math.sin((2 * Math.PI * (i + 0.5)) / n))), 48);
+    });
+  }
+
+  private patchOsc(ctx: BaseAudioContext, w: PatchWave, freq: number): OscillatorNode {
+    const o = ctx.createOscillator();
+    if (w === 'pulse25') o.setPeriodicWave(this.pulseWave(ctx, 0.25));
+    else if (w === 'pulse12') o.setPeriodicWave(this.pulseWave(ctx, 0.125));
+    else if (w === 'halfsine') o.setPeriodicWave(this.halfSine(ctx));
+    else o.type = w;
+    o.frequency.value = freq;
+    return o;
+  }
+
+  /** Voix d'un son créé dans l'éditeur de sons */
+  private custom(ctx: BaseAudioContext, midi: number, v: number, now: number, P: Patch): Voice {
+    const f = mtof(midi);
+    // sortie : propre ou « puce », chorus en parallèle, écho et réverbération en envoi
+    const dest = P.bits < 16 ? this.crusher(ctx, Math.max(2, Math.round(P.bits))) : this.master!;
+    const out = ctx.createGain();
+    const dry = ctx.createGain();
+    dry.gain.value = 1 - P.chorus * 0.5;
+    out.connect(dry).connect(dest);
+    if (P.chorus > 0) {
+      const wet = ctx.createGain();
+      wet.gain.value = P.chorus;
+      out.connect(wet).connect(this.chorus(ctx));
+    }
+    if (P.reverb > 0) out.connect(this.sendBus(ctx, Math.min(2, P.reverb)));
+    if (P.echo > 0 && this.echoSend) {
+      const e = ctx.createGain();
+      e.gain.value = P.echo;
+      out.connect(e).connect(this.echoSend);
+    }
+    // filtre, avec ouverture à l'attaque
+    const filter = ctx.createBiquadFilter();
+    filter.type = P.filter;
+    filter.Q.value = P.reso;
+    const cut = 80 * Math.pow(200, Math.max(0, Math.min(1, P.cutoff)));
+    if (P.fenv > 0) {
+      const peak = Math.min(18000, cut * (1 + P.fenv * 15));
+      filter.frequency.setValueAtTime(peak, now);
+      filter.frequency.setTargetAtTime(cut, now, Math.max(0.005, P.fdecay / 3));
+    } else filter.frequency.value = cut;
+    filter.connect(out);
+    // mélange des sources, ramené à un niveau constant
+    const total = P.level1 + (P.wave2 !== 'none' ? P.mix2 : 0) + P.sub + P.noise;
+    const mix = ctx.createGain();
+    mix.gain.value = 1 / Math.max(1, total);
+    mix.connect(filter);
+    const nodes: AudioScheduledSourceNode[] = [];
+    const pitched: OscillatorNode[] = [];
+    // onde 1, éventuellement en plusieurs voix légèrement désaccordées
+    const n = this.light ? Math.min(3, P.unison) : Math.max(1, Math.round(P.unison));
+    const g1 = ctx.createGain();
+    g1.gain.value = P.level1 / Math.sqrt(n);
+    g1.connect(mix);
+    for (let k = 0; k < n; k++) {
+      const o = this.patchOsc(ctx, P.wave1, f * 2 ** P.oct1);
+      o.detune.value = n > 1 ? P.spread * ((2 * k) / (n - 1) - 1) : 0;
+      o.connect(g1);
+      pitched.push(o);
+    }
+    if (P.wave2 !== 'none' && P.mix2 > 0) {
+      const o = this.patchOsc(ctx, P.wave2, f * 2 ** P.oct2);
+      o.detune.value = P.detune2;
+      const g2 = ctx.createGain();
+      g2.gain.value = P.mix2;
+      o.connect(g2).connect(mix);
+      pitched.push(o);
+    }
+    if (P.sub > 0) {
+      const o = this.patchOsc(ctx, 'sine', f / 2);
+      const gs = ctx.createGain();
+      gs.gain.value = P.sub;
+      o.connect(gs).connect(mix);
+      pitched.push(o);
+    }
+    if (P.noise > 0) {
+      if (!this.loopNoise) {
+        const len = ctx.sampleRate;
+        this.loopNoise = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = this.loopNoise.getChannelData(0);
+        let seed = 12345;
+        for (let i = 0; i < len; i++) {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          d[i] = seed / 2147483648 - 1;
+        }
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.loopNoise;
+      src.loop = true;
+      const gn = ctx.createGain();
+      // le bruit filtré (passe-bande) perd beaucoup d'énergie : on le pousse plus fort
+      gn.gain.value = P.noise * (P.filter === 'bandpass' ? 2.5 : 1.2);
+      src.connect(gn).connect(mix);
+      src.start(now, Math.random());
+      nodes.push(src);
+    }
+    // glissement de hauteur à l'attaque (laser, percussion)
+    if (P.drop) {
+      for (const o of pitched) {
+        const fr = o.frequency.value;
+        o.frequency.setValueAtTime(Math.min(20000, fr * 2 ** (P.drop / 12)), now);
+        o.frequency.exponentialRampToValueAtTime(fr, now + Math.max(0.005, P.dropTime));
+      }
+    }
+    // FM : un modulateur fait vibrer la fréquence de toutes les ondes (son métallique)
+    if (P.fm > 0) {
+      const mod = ctx.createOscillator();
+      mod.frequency.value = f * P.fmRatio;
+      const mg = ctx.createGain();
+      mg.gain.setValueAtTime(f * P.fmRatio * P.fm, now);
+      mg.gain.setTargetAtTime(f * P.fmRatio * P.fm * 0.3, now + 0.005, Math.max(0.02, P.decay / 2));
+      mod.connect(mg);
+      for (const o of pitched) mg.connect(o.frequency);
+      mod.start(now);
+      nodes.push(mod);
+    }
+    // vibrato, après un délai
+    if (P.vibDepth > 0 && !this.light) {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = P.vibRate;
+      const lg = ctx.createGain();
+      lg.gain.setValueAtTime(0, now);
+      lg.gain.linearRampToValueAtTime(f * (2 ** (P.vibDepth / 12) - 1), now + P.vibDelay + 0.05);
+      lfo.connect(lg);
+      for (const o of pitched) lg.connect(o.frequency);
+      lfo.start(now);
+      nodes.push(lfo);
+    }
+    for (const o of pitched) o.start(now);
+    nodes.push(...pitched);
+    // enveloppe : attaque, déclin vers le maintien
+    const amp = P.volume * (0.08 + v * 0.12);
+    out.gain.setValueAtTime(0, now);
+    out.gain.linearRampToValueAtTime(amp, now + Math.max(0.001, P.attack));
+    out.gain.setTargetAtTime(amp * P.sustain, now + Math.max(0.001, P.attack), Math.max(0.005, P.decay / 3));
+    if (P.sustain < 0.001) this.stopAll(nodes, now + P.attack + P.decay * 3 + 0.2);
+    return { release: (t, fast) => this.releaseEnv(out, nodes, now, t, fast ? 0.015 : Math.max(0.005, P.release / 3)) };
   }
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {
