@@ -245,19 +245,23 @@
       </form>
     </dialog>
 
-    <!-- Téléchargement d'un morceau (MIDI, MP3, WAV) -->
+    <!-- Téléchargement d'un morceau (partition MIDI ou enregistrement audio) -->
     <dialog id="export-dialog">
       <form method="dialog" id="export-form">
         <h2>Télécharger le morceau</h2>
         <p class="muted" id="export-title"></p>
         <fieldset id="export-format">
-          <legend>Format</legend>
-          <label><input type="radio" name="efmt" value="mid" checked /> <b>MIDI</b> (.mid) : la partition, à ouvrir dans un logiciel de musique ou sur un piano</label>
-          <label><input type="radio" name="efmt" value="mp3" /> <b>MP3</b> : le morceau joué, se lit partout (téléphone, lecteur…)</label>
-          <label id="export-opus-row" class="hidden"><input type="radio" name="efmt" value="opus" /> <b>Opus</b> : le morceau joué, meilleure qualité pour la taille ; se lit sur Android, dans Chrome, Firefox et VLC (pas toujours sur les anciens iPhone)</label>
-          <label><input type="radio" name="efmt" value="wav" /> <b>WAV</b> : le morceau joué, sans perte de qualité (fichier plus gros)</label>
+          <legend>Type de fichier</legend>
+          <label><input type="radio" name="etype" value="mid" checked /> <b>Partition MIDI</b> (.mid) : les notes, à ouvrir dans un logiciel de musique ou sur un piano</label>
+          <label><input type="radio" name="etype" value="audio" /> <b>Enregistrement audio</b> : le morceau joué par l'app (MP3, Opus, WAV…)</label>
         </fieldset>
         <div id="export-audio-options" class="hidden">
+          <div class="export-grid">
+            <label>Codec <select id="export-codec"></select></label>
+            <label>Format de fichier <select id="export-container"></select></label>
+            <label><span id="export-quality-name">Débit</span> <select id="export-quality"></select></label>
+          </div>
+          <p class="muted small" id="export-codec-info"></p>
           <label class="sound">Son des mains <select id="export-sound"></select></label>
           <label class="check" id="export-accomp-row"><input type="checkbox" id="export-accomp" checked /> Avec l'accompagnement</label>
           <label class="check" id="export-midisounds-row"><input type="checkbox" id="export-midisounds" checked /> Instruments d'origine des pistes MIDI</label>

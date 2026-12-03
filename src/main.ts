@@ -109,7 +109,7 @@ function songCard(song: Song, removable: boolean): HTMLElement {
 
   const dl = document.createElement('span');
   dl.className = 'dl' + (removable ? '' : ' alone');
-  dl.title = 'Télécharger (MIDI, MP3, Opus ou WAV)';
+  dl.title = 'Télécharger (partition MIDI ou enregistrement audio)';
   dl.textContent = '⬇';
   dl.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -957,10 +957,45 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
   synth.unlock();
   updateSettings({ mySound: (e.target as HTMLInputElement).checked });
 });
-// ---------- Téléchargement d'un morceau (MIDI, MP3, WAV) ----------
+// ---------- Téléchargement d'un morceau (partition MIDI ou enregistrement audio) ----------
 
 let exportSong: Song | null = null;
 let exporting = false;
+type ExportCaps = import('./audio-encode').CodecChoice[];
+let exportCaps: ExportCaps | null = null;
+const EXPORT_KEY = 'pr.export.v1';
+interface ExportPrefs {
+  type: 'mid' | 'audio';
+  codec?: string;
+  container?: string;
+  quality?: string;
+}
+function loadExportPrefs(): ExportPrefs {
+  try {
+    return { type: 'mid', ...JSON.parse(localStorage.getItem(EXPORT_KEY) ?? '{}') };
+  } catch {
+    return { type: 'mid' };
+  }
+}
+function saveExportPrefs(p: ExportPrefs) {
+  try {
+    localStorage.setItem(EXPORT_KEY, JSON.stringify(p));
+  } catch {
+    /* stockage indisponible : tant pis */
+  }
+}
+const exportType = () => (document.querySelector<HTMLInputElement>('input[name="etype"]:checked')?.value ?? 'mid') as 'mid' | 'audio';
+const codecSel = () => $<HTMLSelectElement>('export-codec');
+const containerSel = () => $<HTMLSelectElement>('export-container');
+const qualitySel = () => $<HTMLSelectElement>('export-quality');
+
+/** Durée approximative de l'enregistrement (s) */
+function songSeconds(song: Song, withBacking: boolean): number {
+  let end = 0;
+  for (const n of song.notes) end = Math.max(end, n.time + n.dur);
+  if (withBacking) for (const b of song.backing ?? []) end = Math.max(end, b.time + b.dur);
+  return end + 2.7;
+}
 
 function openExport(song: Song) {
   exportSong = song;
@@ -973,19 +1008,81 @@ function openExport(song: Song) {
   $<HTMLInputElement>('export-accomp').checked = hasBacking && settings.accompaniment;
   $('export-midisounds-row').classList.toggle('hidden', !song.tracks?.length);
   $<HTMLInputElement>('export-midisounds').checked = settings.midiSounds;
-  syncExportFormat();
+  const prefs = loadExportPrefs();
+  const radio = document.querySelector<HTMLInputElement>(`input[name="etype"][value="${prefs.type}"]`);
+  if (radio) radio.checked = true;
+  syncExportType();
   $<HTMLDialogElement>('export-dialog').showModal();
 }
 
-const exportFormat = () => (document.querySelector<HTMLInputElement>('input[name="efmt"]:checked')?.value ?? 'mid') as 'mid' | 'mp3' | 'opus' | 'wav';
-function syncExportFormat() {
-  $('export-audio-options').classList.toggle('hidden', exportFormat() === 'mid');
+function syncExportType() {
+  const audio = exportType() === 'audio';
+  $('export-audio-options').classList.toggle('hidden', !audio);
+  if (audio) void fillCodecs();
 }
-// l'Opus n'est proposé que si le navigateur sait l'encoder (Chrome, Edge, Firefox récents)
-void import('./opus').then(async ({ opusSupported }) => {
-  if (await opusSupported()) $('export-opus-row').classList.remove('hidden');
-});
-document.querySelectorAll<HTMLInputElement>('input[name="efmt"]').forEach((r) => r.addEventListener('change', syncExportFormat));
+
+/** Remplit les menus d'après ce que le navigateur sait encoder (cherché une fois) */
+async function fillCodecs() {
+  if (exportCaps) return;
+  const go = $<HTMLButtonElement>('export-go');
+  const info = $('export-codec-info');
+  go.disabled = true;
+  info.textContent = 'Recherche des formats que ce navigateur sait produire…';
+  try {
+    const { exportCapabilities } = await import('./audio-encode');
+    exportCaps = await exportCapabilities();
+  } catch (err) {
+    console.error(err);
+    info.textContent = "Ce navigateur ne sait pas produire de fichier audio. Essaie avec Google Chrome.";
+    return;
+  } finally {
+    go.disabled = exporting;
+  }
+  const prefs = loadExportPrefs();
+  codecSel().innerHTML = exportCaps.map((c) => `<option value="${c.id}">${c.label}</option>`).join('');
+  codecSel().value = exportCaps.some((c) => c.id === prefs.codec) ? prefs.codec! : exportCaps[0]?.id ?? '';
+  fillCodecOptions(prefs);
+}
+
+/** Débits et formats de fichier du codec choisi */
+function fillCodecOptions(prefs: ExportPrefs = {} as ExportPrefs) {
+  const c = exportCaps?.find((x) => x.id === codecSel().value);
+  if (!c) return;
+  $('export-quality-name').textContent = c.qualityName;
+  qualitySel().innerHTML = c.qualities.map((q) => `<option value="${q.value}">${q.label}</option>`).join('');
+  qualitySel().value = c.qualities.some((q) => q.value === prefs.quality) ? prefs.quality! : c.defaultQuality;
+  qualitySel().disabled = c.qualities.length < 2;
+  fillContainers(prefs.container);
+}
+
+async function fillContainers(wanted?: string) {
+  const c = exportCaps?.find((x) => x.id === codecSel().value);
+  if (!c) return;
+  const { containerAccepts } = await import('./audio-encode');
+  const ok = c.containers.filter((f) => containerAccepts(f.id, c.id, qualitySel().value));
+  const cur = wanted ?? containerSel().value;
+  containerSel().innerHTML = ok.map((f) => `<option value="${f.id}">${f.label}</option>`).join('');
+  containerSel().value = ok.some((f) => f.id === cur) ? cur : ok[0]?.id ?? '';
+  containerSel().disabled = ok.length < 2;
+  updateExportInfo();
+}
+
+async function updateExportInfo() {
+  const c = exportCaps?.find((x) => x.id === codecSel().value);
+  if (!c || !exportSong) return;
+  const { estimateSize } = await import('./audio-encode');
+  const secs = songSeconds(exportSong, $<HTMLInputElement>('export-accomp').checked);
+  const size = estimateSize(exportCaps!, { codec: c.id, container: containerSel().value, quality: qualitySel().value }, secs);
+  const mo = size / 1e6;
+  const detail = c.qualities.find((q) => q.value === qualitySel().value)?.detail;
+  $('export-codec-info').textContent = `${c.label} : ${c.note}.${detail ? ` Débit : ${detail}.` : ''} Taille estimée : ≈ ${mo.toLocaleString('fr-FR', { maximumFractionDigits: mo < 10 ? 1 : 0 })} Mo.`;
+}
+
+document.querySelectorAll<HTMLInputElement>('input[name="etype"]').forEach((r) => r.addEventListener('change', syncExportType));
+codecSel().addEventListener('change', () => fillCodecOptions());
+qualitySel().addEventListener('change', () => void fillContainers());
+containerSel().addEventListener('change', () => void updateExportInfo());
+$('export-accomp').addEventListener('change', () => void updateExportInfo());
 {
   const sel = $<HTMLSelectElement>('export-sound');
   const groups = [...new Set(SOUNDS.map((s) => s.group))];
@@ -1003,12 +1100,16 @@ $('export-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const song = exportSong;
   if (!song || exporting) return;
-  const fmt = exportFormat();
-  if (fmt === 'mid') {
+  if (exportType() === 'mid') {
+    saveExportPrefs({ ...loadExportPrefs(), type: 'mid' });
     downloadMidi(song);
     $<HTMLDialogElement>('export-dialog').close();
     return;
   }
+  const codec = exportCaps?.find((x) => x.id === codecSel().value);
+  if (!codec) return;
+  const choice = { codec: codec.id, container: containerSel().value, quality: qualitySel().value };
+  saveExportPrefs({ type: 'audio', ...choice });
   exporting = true;
   const go = $<HTMLButtonElement>('export-go');
   go.disabled = true;
@@ -1016,8 +1117,7 @@ $('export-form').addEventListener('submit', async (e) => {
   const status = (t: string) => ($('export-status').textContent = t);
   try {
     synth.unlock();
-    const { renderSong, encodeWav, encodeMp3, fileName, saveBlob } = await import('./audio-export');
-    const opus = fmt === 'opus' ? await import('./opus') : null;
+    const [{ renderSong, fileName, saveBlob }, { encodeAudio }] = await Promise.all([import('./audio-export'), import('./audio-encode')]);
     status('Préparation des sons…');
     const buf = await renderSong(
       song,
@@ -1027,18 +1127,13 @@ $('export-form').addEventListener('submit', async (e) => {
         accompaniment: $<HTMLInputElement>('export-accomp').checked,
         midiSounds: $<HTMLInputElement>('export-midisounds').checked,
         muted: new Set(loadMuted(song.id)),
-        rate: opus?.OPUS_RATE,
+        rate: codec.rate,
       },
       (p) => status(`Enregistrement du morceau… ${Math.round(p * 100)} %`),
     );
-    let blob: Blob;
-    if (fmt === 'wav') {
-      status('Écriture du fichier WAV…');
-      blob = encodeWav(buf);
-    } else if (opus) blob = await opus.encodeOpus(buf, song.title, (p) => status(`Encodage Opus… ${Math.round(p * 100)} %`));
-    else blob = await encodeMp3(buf, (p) => status(`Encodage MP3… ${Math.round(p * 100)} %`));
-    saveBlob(blob, fileName(song.title, fmt));
-    status(`Fichier prêt (${(blob.size / 1e6).toFixed(1)} Mo, ${Math.floor(buf.duration / 60)} min ${String(Math.round(buf.duration % 60)).padStart(2, '0')} s).`);
+    const { blob, ext } = await encodeAudio(buf, choice, song.title, (p) => status(`Encodage ${codec.label}… ${Math.round(p * 100)} %`));
+    saveBlob(blob, fileName(song.title, ext));
+    status(`Fichier prêt : .${ext}, ${(blob.size / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo, ${Math.floor(buf.duration / 60)} min ${String(Math.round(buf.duration % 60)).padStart(2, '0')} s.`);
   } catch (err) {
     console.error(err);
     $('export-error').textContent = `Le téléchargement a échoué : ${(err as Error).message}`;

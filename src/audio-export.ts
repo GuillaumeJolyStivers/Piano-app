@@ -1,7 +1,7 @@
 /**
- * Export d'un morceau en fichier audio (WAV, MP3) : le synthé de l'app « enregistre » le morceau
- * hors ligne (plus vite que le temps réel), avec les mêmes sons que dans le jeu, puis le résultat
- * est encodé. Le MP3 est encodé dans un processus à part pour ne pas figer la page.
+ * Enregistrement audio d'un morceau : le synthé de l'app « enregistre » le morceau
+ * hors ligne (plus vite que le temps réel), avec les mêmes sons que dans le jeu ; l'encodage
+ * (codec, format de fichier, débit) est dans audio-encode.ts.
  */
 import { Synth, type SoundId } from './synth';
 import type { Song } from './types';
@@ -89,59 +89,6 @@ export async function renderSong(song: Song, live: Synth, o: RenderOptions, onPr
   return buf;
 }
 
-/** WAV 16 bits stéréo */
-export function encodeWav(buf: AudioBuffer): Blob {
-  const ch = buf.numberOfChannels;
-  const n = buf.length;
-  const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
-  const str = (o: number, t: string) => [...t].forEach((c, i) => data.setUint8(o + i, c.charCodeAt(0)));
-  str(0, 'RIFF');
-  data.setUint32(4, 36 + n * ch * 2, true);
-  str(8, 'WAVE');
-  str(12, 'fmt ');
-  data.setUint32(16, 16, true);
-  data.setUint16(20, 1, true);
-  data.setUint16(22, ch, true);
-  data.setUint32(24, buf.sampleRate, true);
-  data.setUint32(28, buf.sampleRate * ch * 2, true);
-  data.setUint16(32, ch * 2, true);
-  data.setUint16(34, 16, true);
-  str(36, 'data');
-  data.setUint32(40, n * ch * 2, true);
-  const chans = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
-  let o = 44;
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < ch; c++) {
-      const v = Math.max(-1, Math.min(1, chans[c][i]));
-      data.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true);
-      o += 2;
-    }
-  }
-  return new Blob([data.buffer], { type: 'audio/wav' });
-}
-
-/** MP3 (192 kbit/s), encodé par LAME (lamejs) dans un processus à part */
-export function encodeMp3(buf: AudioBuffer, onProgress: (p: number) => void): Promise<Blob> {
-  const w = new Worker(new URL('./mp3.worker.ts', import.meta.url), { type: 'module' });
-  return new Promise((resolve, reject) => {
-    w.onmessage = (e: MessageEvent<{ type: 'progress'; pct: number } | { type: 'done'; data: ArrayBuffer[] }>) => {
-      if (e.data.type === 'progress') onProgress(e.data.pct);
-      else {
-        w.terminate();
-        resolve(new Blob(e.data.data, { type: 'audio/mpeg' }));
-      }
-    };
-    w.onerror = (e) => {
-      w.terminate();
-      reject(new Error(e.message || "L'encodage MP3 a échoué."));
-    };
-    const l = buf.getChannelData(0).slice();
-    const r = buf.getChannelData(Math.min(1, buf.numberOfChannels - 1)).slice();
-    w.postMessage({ left: l, right: r, rate: buf.sampleRate }, [l.buffer, r.buffer]);
-  });
-}
-
-/** Nom de fichier sans caractères interdits */
 export function fileName(title: string, ext: string): string {
   const base = title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'morceau';
   return `${base}.${ext}`;

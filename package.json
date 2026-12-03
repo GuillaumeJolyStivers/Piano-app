@@ -15,11 +15,13 @@
     "vite": "^5.4.21"
   },
   "dependencies": {
-    "@breezystack/lamejs": "^1.2.7",
+    "@mediabunny/flac-encoder": "1.66.1",
+    "@mediabunny/mp3-encoder": "1.66.1",
     "@spotify/basic-pitch": "^1.0.1",
     "@tensorflow/tfjs": "^3.21.0",
     "@tonejs/midi": "^2.0.28",
     "demucs-web": "1.0.2",
+    "mediabunny": "1.66.1",
     "onnxruntime-web": "1.22.0",
     "tonejs-instrument-piano-mp3": "^1.1.2"
   },

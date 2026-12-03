@@ -307,6 +307,12 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 .kind-seg button { flex: 1; font-size: 14px; padding: 8px 10px; }
 #accomp-options { margin: 8px 0; }
 #accomp-options select { max-width: 100%; }
-#export-dialog { width: min(520px, calc(100vw - 32px)); }
+#export-dialog { width: min(600px, calc(100vw - 32px)); }
+#export-dialog .export-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#export-dialog .export-grid label { margin: 6px 0 0; font-size: .9em; color: var(--muted, inherit); }
+#export-dialog .export-grid select { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+#export-dialog .export-grid select:disabled { opacity: .75; }
+@media (max-width: 520px) { #export-dialog .export-grid { grid-template-columns: 1fr; } }
 #export-format label { line-height: 1.4; }
-#export-dialog label.sound select { margin-left: 8px; }
+#export-dialog label.sound { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+#export-dialog label.sound select { flex: 1 1 200px; min-width: 0; max-width: 100%; }
