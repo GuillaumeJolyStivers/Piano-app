@@ -109,11 +109,11 @@ function songCard(song: Song, removable: boolean): HTMLElement {
 
   const dl = document.createElement('span');
   dl.className = 'dl' + (removable ? '' : ' alone');
-  dl.title = 'Télécharger le fichier MIDI';
+  dl.title = 'Télécharger (MIDI, MP3 ou WAV)';
   dl.textContent = '⬇';
   dl.addEventListener('click', (e) => {
     e.stopPropagation();
-    downloadMidi(song);
+    openExport(song);
   });
   card.appendChild(dl);
 
@@ -957,6 +957,92 @@ $<HTMLInputElement>('opt-mysound').addEventListener('change', (e) => {
   synth.unlock();
   updateSettings({ mySound: (e.target as HTMLInputElement).checked });
 });
+// ---------- Téléchargement d'un morceau (MIDI, MP3, WAV) ----------
+
+let exportSong: Song | null = null;
+let exporting = false;
+
+function openExport(song: Song) {
+  exportSong = song;
+  $('export-title').textContent = song.title;
+  $('export-status').textContent = '';
+  $('export-error').classList.add('hidden');
+  $<HTMLSelectElement>('export-sound').value = settings.sound;
+  const hasBacking = !!song.backing?.length;
+  $('export-accomp-row').classList.toggle('hidden', !hasBacking);
+  $<HTMLInputElement>('export-accomp').checked = hasBacking && settings.accompaniment;
+  $('export-midisounds-row').classList.toggle('hidden', !song.tracks?.length);
+  $<HTMLInputElement>('export-midisounds').checked = settings.midiSounds;
+  syncExportFormat();
+  $<HTMLDialogElement>('export-dialog').showModal();
+}
+
+const exportFormat = () => (document.querySelector<HTMLInputElement>('input[name="efmt"]:checked')?.value ?? 'mid') as 'mid' | 'mp3' | 'wav';
+function syncExportFormat() {
+  $('export-audio-options').classList.toggle('hidden', exportFormat() === 'mid');
+}
+document.querySelectorAll<HTMLInputElement>('input[name="efmt"]').forEach((r) => r.addEventListener('change', syncExportFormat));
+{
+  const sel = $<HTMLSelectElement>('export-sound');
+  const groups = [...new Set(SOUNDS.map((s) => s.group))];
+  sel.innerHTML = groups
+    .map((g) => `<optgroup label="${g}">` + SOUNDS.filter((s) => s.group === g).map((s) => `<option value="${s.id}">${s.label}</option>`).join('') + '</optgroup>')
+    .join('');
+}
+$('export-cancel').addEventListener('click', () => {
+  if (!exporting) $<HTMLDialogElement>('export-dialog').close();
+});
+$<HTMLDialogElement>('export-dialog').addEventListener('cancel', (e) => {
+  if (exporting) e.preventDefault();
+});
+$('export-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const song = exportSong;
+  if (!song || exporting) return;
+  const fmt = exportFormat();
+  if (fmt === 'mid') {
+    downloadMidi(song);
+    $<HTMLDialogElement>('export-dialog').close();
+    return;
+  }
+  exporting = true;
+  const go = $<HTMLButtonElement>('export-go');
+  go.disabled = true;
+  $('export-error').classList.add('hidden');
+  const status = (t: string) => ($('export-status').textContent = t);
+  try {
+    synth.unlock();
+    const { renderSong, encodeWav, encodeMp3, fileName, saveBlob } = await import('./audio-export');
+    status('Préparation des sons…');
+    const buf = await renderSong(
+      song,
+      synth,
+      {
+        sound: $<HTMLSelectElement>('export-sound').value as SoundId,
+        accompaniment: $<HTMLInputElement>('export-accomp').checked,
+        midiSounds: $<HTMLInputElement>('export-midisounds').checked,
+        muted: new Set(loadMuted(song.id)),
+      },
+      (p) => status(`Enregistrement du morceau… ${Math.round(p * 100)} %`),
+    );
+    let blob: Blob;
+    if (fmt === 'wav') {
+      status('Écriture du fichier WAV…');
+      blob = encodeWav(buf);
+    } else blob = await encodeMp3(buf, (p) => status(`Encodage MP3… ${Math.round(p * 100)} %`));
+    saveBlob(blob, fileName(song.title, fmt));
+    status(`Fichier prêt (${(blob.size / 1e6).toFixed(1)} Mo, ${Math.floor(buf.duration / 60)} min ${String(Math.round(buf.duration % 60)).padStart(2, '0')} s).`);
+  } catch (err) {
+    console.error(err);
+    $('export-error').textContent = `Le téléchargement a échoué : ${(err as Error).message}`;
+    $('export-error').classList.remove('hidden');
+    status('');
+  } finally {
+    exporting = false;
+    go.disabled = false;
+  }
+});
+
 {
   const sel = $<HTMLSelectElement>('opt-sound');
   // liste rangée par familles

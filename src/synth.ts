@@ -96,7 +96,9 @@ const SAMPLE_NAMES = ['C', 'Ds', 'Fs', 'A'];
 const SAMPLE_OFFSETS = [0, 3, 6, 9];
 
 export class Synth {
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null = null;
+  /** Rendu hors ligne (export audio) : contexte fourni, notes placées à l'avance (voir noteOn opts.at) */
+  private offline: OfflineAudioContext | null = null;
   private master: GainNode | null = null;
   private reverbSend: GainNode | null = null;
   private voices = new Map<number, Voice>();
@@ -119,9 +121,9 @@ export class Synth {
   loadState: LoadState = 'idle';
   onLoadState: (s: LoadState, pct: number) => void = () => {};
 
-  private ensure(): AudioContext {
+  private ensure(): BaseAudioContext {
     if (!this.ctx) {
-      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      const ctx = this.offline ?? new AudioContext({ latencyHint: 'interactive' });
       this.ctx = ctx;
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
@@ -166,8 +168,28 @@ export class Synth {
       delay.connect(dark).connect(fb).connect(delay);
       dark.connect(wet).connect(this.master);
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
+  }
+
+  /**
+   * Synthé qui « enregistre » dans un contexte hors ligne (export audio), avec la sonorité et les
+   * échantillons déjà chargés de `from` (les tampons audio se partagent entre contextes).
+   */
+  static offlineFrom(from: Synth, ctx: OfflineAudioContext, sound: SoundId = from.sound): Synth {
+    const s = new Synth();
+    s.offline = ctx;
+    s.sound = sound;
+    s.samples = from.samples;
+    s.snesSamples = from.snesSamples;
+    s.ensure();
+    return s;
+  }
+
+  /** Charge ce qu'il faut pour une sonorité (échantillons du piano, piano 16-bit). */
+  async prepare(id: SoundId = this.sound): Promise<void> {
+    if (id === 'grand') await this.loadSamples();
+    if (id === 'snes') await this.loadSnes();
   }
 
   /** À appeler suite à un geste utilisateur (exigence des navigateurs). */
@@ -225,14 +247,16 @@ export class Synth {
     return this.loadPromise;
   }
 
-  noteOn(midi: number, velocity = 90, duration?: number, opts: { light?: boolean; sound?: TrackSound } = {}) {
+  noteOn(midi: number, velocity = 90, duration?: number, opts: { light?: boolean; sound?: TrackSound; at?: number } = {}) {
     const ctx = this.ensure();
     const sound = opts.sound ?? this.sound;
     // une autre sonorité que celle de l'app (instrument d'une piste MIDI) : voix à part, pour ne pas
     // couper la même note jouée par un autre instrument
     const key = opts.sound && opts.sound !== this.sound ? midi + 128 * (SOUND_INDEX.get(opts.sound) ?? 0) : midi;
-    if (sound !== 'drums') this.noteOff(key);
-    const now = ctx.currentTime;
+    // hors ligne, toutes les notes sont placées d'avance : la note précédente de même hauteur
+    // est relâchée à l'instant de la nouvelle, pas tout de suite
+    const now = opts.at ?? ctx.currentTime;
+    if (sound !== 'drums') this.noteOff(key, opts.at);
     // polyphonie : on oublie les voix éteintes, puis on libère de la place si besoin
     this.active = this.active.filter((a) => a.until > now);
     while (this.active.length >= MAX_VOICES) {
@@ -290,20 +314,21 @@ export class Synth {
       const end = now + Math.max(0.08, duration);
       voice.release(end);
       // on oublie la voix une fois finie (sans couper une note rejouée entre-temps)
-      setTimeout(() => {
+      if (!this.offline) setTimeout(() => {
         if (this.voices.get(key) === voice) this.voices.delete(key);
       }, (end - now) * 1000 + 50);
     }
   }
 
-  noteOff(midi: number) {
+  noteOff(midi: number, at?: number) {
     const v = this.voices.get(midi);
     if (!v || !this.ctx) return;
-    v.release(this.ctx.currentTime);
+    const t = at ?? this.ctx.currentTime;
+    v.release(t);
     const a = this.active.find((x) => x.voice === v);
     if (a) {
-      a.until = Math.min(a.until, this.ctx.currentTime + 1);
-      a.end = Math.min(a.end, this.ctx.currentTime);
+      a.until = Math.min(a.until, t + 1);
+      a.end = Math.min(a.end, t);
     }
     this.voices.delete(midi);
   }
@@ -354,7 +379,7 @@ export class Synth {
   // ---------- Branchements communs ----------
 
   /** Sortie d'une voix : gain d'enveloppe → sortie sèche + envoi de réverbération */
-  private out(ctx: AudioContext, reverb: number): GainNode {
+  private out(ctx: BaseAudioContext, reverb: number): GainNode {
     const g = ctx.createGain();
     g.connect(this.master!);
     if (reverb > 0) g.connect(this.sendBus(ctx, reverb));
@@ -362,7 +387,7 @@ export class Synth {
   }
 
   /** Envoi vers la réverbération partagé par toutes les voix de même dosage (une seule connexion par voix) */
-  private sendBus(ctx: AudioContext, amount: number): GainNode {
+  private sendBus(ctx: BaseAudioContext, amount: number): GainNode {
     const k = Math.round(amount * 20) / 20;
     let b = this.sendBuses.get(k);
     if (!b) {
@@ -382,7 +407,7 @@ export class Synth {
 
   // ---------- Sonorités ----------
 
-  private grand(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private grand(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     // échantillon le plus proche, transposé
     let best = 60;
     let dBest = 999;
@@ -423,7 +448,7 @@ export class Synth {
   }
 
   /** Piano 16-bit : échantillon court et bouclé, enveloppe ADSR, écho de console. */
-  private snes(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private snes(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     let best = 60;
     let dBest = 999;
     for (const m of this.snesSamples.keys()) {
@@ -449,7 +474,7 @@ export class Synth {
   }
 
   /** Piano synthétique, utilisé pendant le chargement des échantillons. */
-  private softPiano(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private softPiano(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const amp = 0.12 + v * 0.22;
     const filter = ctx.createBiquadFilter();
@@ -477,7 +502,7 @@ export class Synth {
   }
 
   /** Piano électrique type « Rhodes » : synthèse FM, son rond et cloché. */
-  private epiano(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private epiano(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.6);
     const amp = 0.1 + v * 0.25;
@@ -509,7 +534,7 @@ export class Synth {
   }
 
   /** Synthé lead : deux dents de scie désaccordées et un filtre qui s'ouvre. */
-  private lead(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private lead(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -544,7 +569,7 @@ export class Synth {
   }
 
   /** Nappe : attaque lente, son large et doux qui tient tant que la touche est enfoncée. */
-  private pad(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private pad(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -579,7 +604,7 @@ export class Synth {
   }
 
   /** Rétro 8-bit : onde carrée façon console de jeux. */
-  private retro(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private retro(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.15);
     const amp = 0.12 + v * 0.16;
@@ -602,7 +627,7 @@ export class Synth {
   }
 
   /** Orgue : tirasses 16', 8', 4' et 2 2/3', son tenu. */
-  private organ(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private organ(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.8);
     const amp = 0.085 + v * 0.055;
@@ -631,7 +656,7 @@ export class Synth {
    * longueur d'une période, moyenné à chaque tour, ce qui l'adoucit et l'éteint comme une vraie
    * corde. Le son est calculé une fois par note puis gardé.
    */
-  private pluckBuffer(ctx: AudioContext, kind: PluckId, midi: number) {
+  private pluckBuffer(ctx: BaseAudioContext, kind: PluckId, midi: number) {
     const key = `${kind}:${midi}`;
     const hit = this.pluckCache.get(key);
     if (hit) return hit;
@@ -669,7 +694,7 @@ export class Synth {
     return entry;
   }
 
-  private pluck(ctx: AudioContext, kind: PluckId, midi: number, v: number, now: number): Voice {
+  private pluck(ctx: BaseAudioContext, kind: PluckId, midi: number, v: number, now: number): Voice {
     const p = PLUCK[kind];
     const { buf, rate } = this.pluckBuffer(ctx, kind, midi);
     const src = ctx.createBufferSource();
@@ -695,7 +720,7 @@ export class Synth {
   }
 
   /** Boîte à musique : lames métalliques, partiels inharmoniques qui s'éteignent vite dans l'aigu. */
-  private musicbox(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private musicbox(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.7);
     g.gain.value = 0.22 + v * 0.28;
@@ -715,7 +740,7 @@ export class Synth {
   }
 
   /** Marimba : lame de bois, partiel « quatre fois » caractéristique, petit claquement d'attaque. */
-  private marimba(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private marimba(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.5);
     g.gain.value = 0.36 + v * 0.46;
@@ -737,7 +762,7 @@ export class Synth {
   }
 
   /** Cordes d'orchestre : plusieurs instruments légèrement désaccordés, archet doux et vibrato. */
-  private strings(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private strings(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -774,7 +799,7 @@ export class Synth {
   }
 
   /** Flûte : son presque pur, souffle léger, vibrato. */
-  private flute(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private flute(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const g = this.out(ctx, 0.7);
     const amp = 0.1 + v * 0.12;
@@ -822,7 +847,7 @@ export class Synth {
    * Sortie de la « carte son » : le convertisseur de la YM2203 (carte 26K) a une faible résolution,
    * d'où un son granuleux et des aigus étouffés ; celui de la carte 86 (YM2608) est plus propre.
    */
-  private chip(ctx: AudioContext, kind: '26k' | '86'): AudioNode {
+  private chip(ctx: BaseAudioContext, kind: '26k' | '86'): AudioNode {
     const hit = this.chipBus.get(kind);
     if (hit) return hit;
     const bits = kind === '26k' ? 7 : 10;
@@ -850,7 +875,7 @@ export class Synth {
    * attaque brillante, puis son plus rond, comme les pianos FM des jeux PC-98.
    * La YM2608 a un LFO (léger vibrato retardé) ; la YM2203 n'en a pas.
    */
-  private opn(ctx: AudioContext, midi: number, v: number, now: number, kind: '26k' | '86'): Voice {
+  private opn(ctx: BaseAudioContext, midi: number, v: number, now: number, kind: '26k' | '86'): Voice {
     const f = mtof(midi);
     const out = ctx.createGain();
     out.connect(this.chip(ctx, kind));
@@ -906,7 +931,7 @@ export class Synth {
   }
 
   /** Basse : son rond et grave (onde triangle + sous-octave), qui s'assourdit en tenant. */
-  private bass(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private bass(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -935,7 +960,7 @@ export class Synth {
   }
 
   /** Cuivres : le son s'ouvre (filtre qui monte) à l'attaque, comme un souffle dans une trompette. */
-  private brass(ctx: AudioContext, midi: number, v: number, now: number): Voice {
+  private brass(ctx: BaseAudioContext, midi: number, v: number, now: number): Voice {
     const f = mtof(midi);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -966,7 +991,7 @@ export class Synth {
   /** Charleston ouvert en cours : le charleston fermé l'étouffe, comme une vraie pédale */
   private openHat: Voice | null = null;
 
-  private noise(ctx: AudioContext, now: number, dur: number): AudioBufferSourceNode {
+  private noise(ctx: BaseAudioContext, now: number, dur: number): AudioBufferSourceNode {
     if (!this.noiseBuf) {
       const len = ctx.sampleRate * 2;
       this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -988,7 +1013,7 @@ export class Synth {
    * Batterie General MIDI (canal 10) : chaque numéro de note est un élément de la batterie
    * (36 grosse caisse, 38 caisse claire, 42 charleston…). Sons synthétisés, sans échantillon.
    */
-  private drum(ctx: AudioContext, note: number, v: number, now: number): Voice {
+  private drum(ctx: BaseAudioContext, note: number, v: number, now: number): Voice {
     const g = this.out(ctx, 0.12);
     const nodes: AudioScheduledSourceNode[] = [];
     const env = (peak: number, decay: number) => {
@@ -1091,7 +1116,7 @@ function findOnset(buf: AudioBuffer): number {
 }
 
 /** Réponse impulsionnelle synthétique : bruit qui décroît (réverbération de salle). */
-function makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+function makeImpulse(ctx: BaseAudioContext, seconds: number, decay: number): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
   let seed = 12345;

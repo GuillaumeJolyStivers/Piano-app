@@ -307,3 +307,6 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 .kind-seg button { flex: 1; font-size: 14px; padding: 8px 10px; }
 #accomp-options { margin: 8px 0; }
 #accomp-options select { max-width: 100%; }
+#export-dialog { width: min(520px, calc(100vw - 32px)); }
+#export-format label { line-height: 1.4; }
+#export-dialog label.sound select { margin-left: 8px; }

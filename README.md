@@ -49,6 +49,10 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   accompagnement, batterie) ; seules la mélodie et la basse vont sur le clavier, simplifiées selon la
   difficulté (ou toutes les notes en « Original »), et le reste est joué automatiquement en
   accompagnement. Rôles modifiables piste par piste, tempo exact du fichier, titres japonais décodés.
+- **Téléchargement des morceaux** (bouton ⬇ de chaque morceau) : en **MIDI** (la partition), en
+  **MP3** ou en **WAV** (le morceau joué par l'app, avec le son choisi et, au choix, l'accompagnement
+  et les instruments d'origine des pistes MIDI). L'enregistrement se fait hors ligne, plus vite que
+  le temps réel, sans rien envoyer sur internet.
 - **Conversion MP3 → pistes jouables**, dans le navigateur, avec l'IA *Basic Pitch* de Spotify,
   suivie d'une analyse musicale : nettoyage des harmoniques et des notes fragmentées,
   tonalité, tempo (affiné au centième et suivi temps par temps, même quand il varie), premier temps
@@ -83,6 +87,7 @@ npm run dev
 - [x] Mode écoute joué par le piano lui-même (sortie MIDI) — à confirmer sur le Startone FP-90
 - [x] Accompagnement MIDI : menu des pistes, instruments d'origine, batterie
 - [x] Conversion MP3 : accords par réseau ChordNet, temps par Beat This!, mélodie chantée par SwiftF0
+- [x] Téléchargement des morceaux en MIDI, MP3 et WAV
 - [ ] **En cours** : affiner la conversion MP3 → morceau jouable (banc d'essai avec les MIDI d'origine ;
   il manque des mélodies chantées de référence, par exemple des fichiers UltraStar)
 - [ ] Arrangeur débutant : peu de déplacements de main, refrains arrangés une fois puis réutilisés
@@ -103,4 +108,7 @@ npm run dev
   computationnelle de la JKU Linz (licence MIT), export ONNX de
   [openmirlab/beat-this-onnx](https://huggingface.co/openmirlab/beat-this-onnx) ; filtres mel de
   [musetric/beat-this-onnx](https://huggingface.co/musetric/beat-this-onnx).
+- Encodage MP3 : [lamejs](https://github.com/zhuker/lamejs) (portage JavaScript de LAME, licence LGPL 3.0),
+  paquet [`@breezystack/lamejs`](https://www.npmjs.com/package/@breezystack/lamejs), chargé seulement
+  au moment d'un export MP3.
 - Suivi de la voix chantée : [SwiftF0](https://pypi.org/project/swift-f0/) de Lars Nieradzik (licence MIT).
