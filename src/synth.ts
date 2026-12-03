@@ -1156,7 +1156,7 @@ export class Synth {
     const voice: Voice = {
       release: (t, fast) => {
         if (!fast) return; // une frappe de batterie sonne jusqu'au bout
-        g.gain.cancelScheduledValues(t);
+        holdAt(g.gain, t, this.ctx);
         g.gain.setTargetAtTime(0, t, 0.01);
         this.stopAll(nodes, t + 0.08);
       },
@@ -1348,7 +1348,7 @@ export class Synth {
     const g = this.outTo(ctx, this.chorus(ctx), 1.6);
     const amp = 0.07 + v * 0.07;
     g.gain.setValueAtTime(0, now);
-    g.gain.linearRampToValueAtTime(amp, now + 0.9);
+    g.gain.linearRampToValueAtTime(amp, now + 0.45);
     filter.connect(g);
     const nodes = this.pwm(ctx, f, now, filter, 0.3, this.light ? 0 : 0.15, 0.25);
     const sub = ctx.createOscillator();
@@ -1603,10 +1603,25 @@ export class Synth {
 
   private releaseEnv(g: GainNode, nodes: AudioScheduledSourceNode[], start: number, t: number, tau: number) {
     const at = Math.max(start + 0.01, t);
-    g.gain.cancelScheduledValues(at);
+    holdAt(g.gain, at, this.ctx);
     g.gain.setTargetAtTime(0, at, tau);
     this.stopAll(nodes, at + tau * 8);
   }
+}
+
+/**
+ * Arrête l'enveloppe à l'instant `at` en gardant le volume atteint. Une note plus courte que son
+ * attaque (nappe à montée lente) est relâchée pendant la montée : annuler simplement la suite
+ * (cancelScheduledValues) supprimerait la montée entière et la note resterait muette.
+ */
+function holdAt(p: AudioParam, at: number, ctx: BaseAudioContext | null) {
+  if (typeof p.cancelAndHoldAtTime === 'function') {
+    p.cancelAndHoldAtTime(at);
+    return;
+  }
+  // navigateurs sans cancelAndHoldAtTime (Firefox) : on repart du volume actuel
+  p.cancelScheduledValues(at);
+  p.setValueAtTime(p.value, Math.max(at, ctx?.currentTime ?? 0));
 }
 
 /** Début réel du son dans l'échantillon (les MP3 commencent par un court silence). */

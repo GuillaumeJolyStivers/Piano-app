@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const OUT = process.argv[2];
 const ONLY = process.argv[3] ? process.argv[3].split(',') : null;
+const SONG = process.env.SONG ?? "Ode à la joie";
 
 function stats(buf) {
   let off = 12;
@@ -43,7 +44,7 @@ function stats(buf) {
   const sounds = await p.$$eval('#opt-sound option', (os) => os.map((o) => [o.value, o.textContent]));
   for (const [id, label] of sounds) {
     if (ONLY && !ONLY.includes(id)) continue;
-    await p.click('#builtin-list .song-card:has-text("Ode à la joie") .dl');
+    await p.click(`#builtin-list .song-card:has-text("${SONG}") .dl`);
     await p.waitForFunction(() => document.querySelectorAll('#export-codec option').length > 0);
     await p.selectOption('#export-sound', id);
     const t0 = Date.now();
