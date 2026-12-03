@@ -23,7 +23,8 @@ const REFINE_SIGMA = 0.05;
 export const TEMPO = { acfW: 0.08 };
 /** Poids des attaques du signal audio (batterie comprise) face aux débuts de notes détectées.
  * Désactivé (0) pour l'instant : les essais sur 4 morceaux ne montrent pas de gain net. */
-export const BEAT = { fluxW: 0, lowW: 2 };
+/** fluxW : poids de la courbe « temps probables » (réseau Beat This!) face aux attaques des notes */
+export const BEAT = { fluxW: 3, lowW: 2 };
 
 /**
  * Courbe des attaques du signal audio (« flux spectral »), une valeur toutes les 10 ms.

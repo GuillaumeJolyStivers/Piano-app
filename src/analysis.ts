@@ -10,6 +10,7 @@
  * 5. mélodie suivie de façon continue (programmation dynamique)
  * 6. arrangement selon la difficulté, avec transposition facultative dans une tonalité facile
  */
+import { chordsFromLogits } from './chord-net';
 import { noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch/esm/toMidi.js';
 import type { Difficulty, RawNote } from './arrange';
 import { averageBpm, estimateTempo, makeWarp, trackBeats } from './tempo';
@@ -231,6 +232,8 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * la basse pèse fort (en pop, elle joue presque toujours la fondamentale), les accords de septième
  * et sans tierce sont reconnus, mais un accord simple est préféré à score égal.
  */
+/** Choix de la note de basse (main gauche) sans piste de basse séparée */
+export const BASS = { rootW: 1.3 };
 export const CH = { bassW: 0.6, change: 0.35, sevenths: true, power: true, extPenalty: 0.06, dia: 0.08, voiceW: 0.3 };
 
 /** Qualités d'accords reconnues : intervalles depuis la fondamentale */
@@ -332,7 +335,12 @@ export function detectChords(notes: RawNote[], bpm: number, offset: number, key:
 export interface StemNotes {
   vocals?: RawNote[];
   bass?: RawNote[];
+  /** Notes chantées trouvées par le suivi de la voix (SwiftF0) sur la piste chant */
+  voice?: RawNote[];
 }
+
+/** Réglages de l'usage de la voix suivie (SwiftF0) */
+export const VOX = { share: 0.3, use: true };
 
 /** Part du temps couverte par les notes franches d'une piste, rapportée à celle du mélange. */
 export function stemShare(stem: RawNote[], mix: RawNote[]): number {
@@ -373,8 +381,10 @@ export interface AnalyzeOptions {
   beats?: number[];
   /** Notes exactes (fichier MIDI) : pas de nettoyage, pistes mélodie/basse prises telles quelles */
   trusted?: boolean;
-  /** Attaques du signal audio (voir onsetEnvelope), pour mieux trouver les temps */
+  /** Probabilité d'un temps toutes les 10 ms (réseau Beat This!, voir beat-net.ts), pour mieux trouver les temps */
   flux?: Float32Array;
+  /** Sorties du réseau d'accords ChordNet ([trames × 170], temps de l'enregistrement) */
+  chordLogits?: Float32Array;
 }
 
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOptions = {}): Analysis {
@@ -389,7 +399,7 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   const bpm = averageBpm(beats);
   const warp = makeWarp(beats, bpm);
   const spb = 60 / bpm;
-  const firstMusic = Math.min(0, ...[raw, stems.vocals ?? [], stems.bass ?? []].map((l) => (l.length ? warp.toMusic(l[0].time) : 0)));
+  const firstMusic = Math.min(0, ...[raw, stems.vocals ?? [], stems.bass ?? [], stems.voice ?? []].map((l) => (l.length ? warp.toMusic(l[0].time) : 0)));
   const lead = Math.ceil(-firstMusic / spb) * spb; // décalage d'un nombre entier de temps
   const toRegular = (ns: RawNote[]) =>
     ns.map((n) => {
@@ -399,6 +409,7 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   raw = toRegular(raw).sort((a, b) => a.time - b.time);
   if (stems.vocals) stems = { ...stems, vocals: toRegular(stems.vocals) };
   if (stems.bass) stems = { ...stems, bass: toRegular(stems.bass) };
+  if (stems.voice) stems = { ...stems, voice: toRegular(stems.voice) };
   const offset = 0; // les temps tombent maintenant sur 0, spb, 2 spb…
   const key = detectKey(raw);
   // notes hors tonalité, courtes et faibles : probablement du bruit (batterie, harmoniques)
@@ -415,9 +426,21 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
     const v = cleanStem(stems.vocals).filter((n) => n.midi >= 45);
     if (stemShare(v, raw) >= 0.3) vocalsOk = v;
   }
+  // voix suivie par SwiftF0 : plus complète que Basic Pitch sur le chant ; elle remplace la
+  // mélodie chantée si elle couvre assez le morceau
+  let voiceOk: RawNote[] | undefined;
+  if (VOX.use && stems.voice?.length && !opts.trusted) {
+    const v = stems.voice.filter((n) => n.midi >= 45);
+    if (stemShare(v, raw) >= VOX.share) voiceOk = v;
+  }
   const chordInput = vocalsOk ? lessVoice(raw, vocalsOk, CH.voiceW) : raw;
-  const chords = detectChords(chordInput, bpm, offset, key, duration);
-  resolveRelative(key, chords);
+  let chords: Chord[];
+  if (opts.chordLogits?.length) {
+    chords = chordsFromLogits(opts.chordLogits, (t) => warp.toMusic(t) + lead, bpm, duration, (stems.bass?.length ? stems.bass : raw).filter((n) => n.midi < 52));
+  } else {
+    chords = detectChords(chordInput, bpm, offset, key, duration);
+    resolveRelative(key, chords);
+  }
   // avec les temps du MIDI, le premier temps du fichier est un premier temps de mesure
   const downbeat = opts.beats ? warp.toMusic(beats[0]) + lead : detectDownbeat(raw, chords, bpm, offset);
   const result: Analysis = {
@@ -435,7 +458,7 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   // Pistes séparées : chant → mélodie, basse → main gauche, seulement si elles sont fiables.
   // Sur un morceau sans chant, la piste « chant » ne contient que des restes d'autres instruments :
   // on la reconnaît à sa faible part de notes franches par rapport au mélange.
-  if (vocalsOk) result.melodySrc = vocalsOk;
+  if (voiceOk ?? vocalsOk) result.melodySrc = voiceOk ?? vocalsOk;
   if (stems.bass) {
     const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
     if (stemShare(b, raw) >= 0.25) result.bassSrc = b;
@@ -698,10 +721,14 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     const chordAt = (t: number) => a.chords.find((c) => t >= c.start - 1e-3 && t < c.end - 1e-3);
     const bassFor = (c: Chord, t: number, len: number) => {
       const tones = [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12];
-      const heard = lows.filter((n) => n.time >= t - 0.08 && n.time < t + len * 0.5 && tones.includes(n.midi % 12));
-      const hasRoot = heard.some((n) => n.midi % 12 === c.root);
-      const lowest = heard.sort((x, y) => x.midi - y.midi)[0];
-      const pc = hasRoot || !lowest ? c.root : lowest.midi % 12;
+      // note de l'accord la plus présente au grave (durée × force), la fondamentale étant favorisée
+      const e = new Array(12).fill(0);
+      for (const n of lows) {
+        const ov = Math.min(t + len, n.time + n.dur) - Math.max(t - 0.08, n.time);
+        if (ov > 0 && tones.includes(n.midi % 12)) e[n.midi % 12] += ov * (n.amp ?? 1) * (n.midi % 12 === c.root ? BASS.rootW : 1);
+      }
+      let pc = c.root;
+      for (const p of tones) if (e[p] > e[pc]) pc = p;
       return fold(pc + 36 + shift, lhLo, lhHi);
     };
     const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);

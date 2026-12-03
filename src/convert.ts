@@ -1,7 +1,9 @@
 import { analyze, arrangeSong, keyName, notesFromModel, stemSensitivity, type Analysis } from './analysis';
-import { estimateLevel, type Difficulty } from './arrange';
+import { estimateLevel, type Difficulty, type RawNote } from './arrange';
 import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import type { Song } from './types';
+import { beatSalience } from './beat-net';
+import type { NetsResult } from './nets-config';
 
 export type Progress = (stage: string, pct: number) => void;
 
@@ -29,10 +31,18 @@ async function render(buffer: AudioBuffer, rate: number, channels: number): Prom
   return off.startRendering();
 }
 
-async function monoTo22k(data: Float32Array, rate: number): Promise<Float32Array> {
+async function monoTo22k(data: Float32Array, rate: number, target = SAMPLE_RATE): Promise<Float32Array> {
   const b = new AudioBuffer({ length: data.length, sampleRate: rate, numberOfChannels: 1 });
   b.getChannelData(0).set(data);
-  return (await render(b, SAMPLE_RATE, 1)).getChannelData(0);
+  return (await render(b, target, 1)).getChannelData(0);
+}
+
+/** Temps et accords par les petits réseaux (facultatif : ce qui échoue revient à null) */
+async function netsOf(audio: Float32Array, onProgress: Progress, from: number, to: number): Promise<NetsResult> {
+  const { runNets } = await import('./nets');
+  return runNets(audio, (p) =>
+    onProgress(p < 0.4 ? 'Repérage des temps de la musique…' : 'Reconnaissance des accords…', from + p * (to - from)),
+  );
 }
 
 interface ModelOutput {
@@ -44,7 +54,9 @@ export interface AudioAnalysis extends ModelOutput {
   sensitivity: number;
   analysis: Analysis;
   /** Sorties de l'IA pour les pistes séparées (chant, basse), si la séparation a été faite */
-  stems?: { vocals: ModelOutput; bass: ModelOutput };
+  stems?: { vocals: ModelOutput; bass: ModelOutput; voice?: RawNote[] };
+  /** Sorties des réseaux des temps et des accords (null : indisponible, on se rabat sur les notes) */
+  nets?: NetsResult;
 }
 
 /**
@@ -63,10 +75,11 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   if (!separateStems) {
     const audio = (await render(decoded, SAMPLE_RATE, 1)).getChannelData(0);
     onProgress("Chargement de l'IA de transcription…", 0.05);
-    const out = await transcribe(audio, listen(0.08, 0.93, 'Écoute du morceau et détection des notes'));
+    const out = await transcribe(audio, listen(0.08, 0.88, 'Écoute du morceau et détection des notes'));
     console.info(`Transcription terminée (calcul : ${out.backend})`);
-    onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.95);
-    const result = reanalyze({ frames: out.frames, onsets: out.onsets }, 0.5);
+    const nets = await netsOf(audio, onProgress, 0.88, 0.97);
+    onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.98);
+    const result = reanalyze({ frames: out.frames, onsets: out.onsets, nets }, 0.5);
     onProgress('Terminé !', 1);
     return result;
   }
@@ -86,15 +99,23 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   // mélange sans batterie, pour la tonalité, le tempo et les accords
   const noDrums = new Float32Array(stems.vocals.length);
   for (let i = 0; i < noDrums.length; i++) noDrums[i] = stems.vocals[i] + stems.bass[i] + stems.other[i];
-  const mix = await transcribe(await monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.8, 'Détection des notes (tous les instruments sauf la batterie)'));
-  const vocals = await transcribe(await monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.8, 0.88, 'Détection de la mélodie chantée'));
-  const bass = await transcribe(await monoTo22k(stems.bass, SEPARATION_RATE), listen(0.88, 0.96, 'Détection de la ligne de basse'));
+  const mix = await transcribe(await monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.78, 'Détection des notes (tous les instruments sauf la batterie)'));
+  const vocals = await transcribe(await monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.78, 0.86, 'Détection de la mélodie chantée'));
+  const bass = await transcribe(await monoTo22k(stems.bass, SEPARATION_RATE), listen(0.86, 0.91, 'Détection de la ligne de basse'));
+  // suivi de la voix (SwiftF0) : la mélodie chantée, plus complète qu'avec Basic Pitch
+  const { trackVoice, voiceNotes } = await import('./voice');
+  const track = await trackVoice(await monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
+    onProgress('Suivi de la voix (mélodie chantée)…', 0.91 + p * 0.02),
+  );
+  const voice = track ? voiceNotes(track) : undefined;
+  const nets = await netsOf((await render(decoded, SAMPLE_RATE, 1)).getChannelData(0), onProgress, 0.93, 0.98);
   onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.97);
   const result = reanalyze(
     {
       frames: mix.frames,
       onsets: mix.onsets,
-      stems: { vocals: { frames: vocals.frames, onsets: vocals.onsets }, bass: { frames: bass.frames, onsets: bass.onsets } },
+      stems: { vocals: { frames: vocals.frames, onsets: vocals.onsets }, bass: { frames: bass.frames, onsets: bass.onsets }, voice },
+      nets,
     },
     0.5,
   );
@@ -103,16 +124,21 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
 }
 
 /** Relance l'analyse avec une autre sensibilité (rapide : l'IA n'est pas relancée). */
-export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems'>, sensitivity: number): AudioAnalysis {
+export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' | 'nets'>, sensitivity: number): AudioAnalysis {
   const raw = notesFromModel(a.frames, a.onsets, sensitivity);
   if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
   const stems = a.stems
     ? {
         vocals: notesFromModel(a.stems.vocals.frames, a.stems.vocals.onsets, stemSensitivity(sensitivity, 'vocals')),
         bass: notesFromModel(a.stems.bass.frames, a.stems.bass.onsets, stemSensitivity(sensitivity, 'bass')),
+        voice: a.stems.voice,
       }
     : {};
-  return { frames: a.frames, onsets: a.onsets, stems: a.stems, sensitivity, analysis: analyze(raw, stems) };
+  const analysis = analyze(raw, stems, {
+    chordLogits: a.nets?.chordLogits ?? undefined,
+    flux: a.nets?.beatLogits ? beatSalience(a.nets.beatLogits) : undefined,
+  });
+  return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, sensitivity, analysis };
 }
 
 /** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */
