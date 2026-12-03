@@ -6,7 +6,7 @@
 import type { InputManager } from './input';
 import { frName, isBlack, octave } from './notes';
 import { loadCustomSounds, saveCustomSounds, type CustomSound } from './storage';
-import { DEFAULT_PATCH, PATCH_PRESETS, setCustomSounds, setEditingPatch, WAVETABLES, wavetableFrames, WT_FRAMES, type Patch, type SoundId, type Synth } from './synth';
+import { DEFAULT_PATCH, factorySounds, PATCH_PRESETS, setCustomSounds, setEditingPatch, WAVETABLES, wavetableFrames, WT_FRAMES, type Patch, type SoundId, type Synth } from './synth';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -108,7 +108,7 @@ const GROUPS: { title: string; params: Param[]; wavetable?: boolean }[] = [
       { key: 'echo', label: 'Écho', type: 'range', min: 0, max: 1, step: 0.05, fmt: pct },
       { key: 'reverb', label: 'Réverbération (salle)', type: 'range', min: 0, max: 1.5, step: 0.05, fmt: pct },
       { key: 'bits', label: 'Son de puce', type: 'select', num: true, options: [['16', 'Propre'], ['10', '10 bits (léger grain)'], ['8', '8 bits'], ['6', '6 bits'], ['5', '5 bits (Game Boy)'], ['4', '4 bits'], ['3', '3 bits (très granuleux)']] },
-      { key: 'volume', label: 'Volume', type: 'range', min: 0.1, max: 1, step: 0.05, fmt: pct },
+      { key: 'volume', label: 'Volume', type: 'range', min: 0.1, max: 4, step: 0.05, fmt: pct, hint: 'Au-delà de 100 % : renforce un son discret (nappe filtrée, percussion courte)' },
     ],
   },
 ];
@@ -781,6 +781,26 @@ export class SoundEditor {
         return b;
       }),
     );
+    // banque de sons : on part d'une copie, enregistrée ensuite dans « Mes sons »
+    const bank = $<HTMLSelectElement>('snd-bank');
+    const list = factorySounds();
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    bank.innerHTML =
+      '<option value="">Choisir un son…</option>' +
+      [...new Set(list.map((x) => x.group))]
+        .map((g) => `<optgroup label="${esc(g)}">` + list.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('') + '</optgroup>')
+        .join('');
+    bank.addEventListener('change', () => {
+      const f = list.find((x) => x.id === bank.value);
+      bank.value = '';
+      bank.blur();
+      if (!f || (this.dirty && !confirm('Abandonner les changements de ce son ?'))) return;
+      this.load({ ...f.patch, wtDraw: [...f.patch.wtDraw] }, null, `${f.label} (copie)`);
+      this.dirty = true;
+      this.renderList();
+      this.syncStatus();
+      this.demo();
+    });
     $('snd-random').addEventListener('click', () => this.random());
     $('snd-save').addEventListener('click', () => this.save());
     $('snd-delete').addEventListener('click', () => this.remove());

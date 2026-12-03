@@ -5,6 +5,7 @@
  */
 import { Midi } from '@tonejs/midi';
 import { customPatch, type TrackSound } from './synth';
+import { FACTORY } from './factory-sounds';
 import type { Song } from './types';
 
 /** Instrument General MIDI le plus proche de chaque sonorité de l'app */
@@ -17,6 +18,10 @@ const PROGRAM: Partial<Record<Exclude<TrackSound, 'drums'>, number>> = {
 
 /** Instrument General MIDI d'une sonorité (sons créés : d'après leurs réglages) */
 function programOf(sound: Exclude<TrackSound, 'drums'>): number {
+  if (sound.startsWith('c:f-')) {
+    const f = FACTORY.find((x) => `c:f-${x.key}` === sound);
+    if (f) return f.gm;
+  }
   if (sound.startsWith('c:')) {
     const p = customPatch(sound);
     if (!p) return 0;

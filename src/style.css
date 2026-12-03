@@ -371,3 +371,4 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 @media (max-width: 760px) { .snd-group.wide { grid-template-columns: 1fr; } }
 
 .snd-import { display: inline-block; margin-bottom: 6px; cursor: pointer; }
+#snd-bank { width: 100%; margin-bottom: 8px; }

@@ -2,6 +2,7 @@
  * Moteur de son de l'app : piano à queue échantillonné + sonorités de synthétiseur.
  * Sert à l'accompagnement (main non travaillée) et, si activé, au son des touches jouées.
  */
+import { FACTORY } from './factory-sounds';
 
 /** Sonorités intégrées à l'app */
 export type BuiltinSoundId =
@@ -129,6 +130,12 @@ export const WAVETABLES: { id: string; label: string }[] = [
   { id: 'metal', label: 'Métallique (FM)' },
   { id: 'digital', label: 'Numérique (marches)' },
   { id: 'sweep', label: 'Balayage (sombre → brillant)' },
+  { id: 'organ', label: 'Orgue (tirettes)' },
+  { id: 'odd', label: 'Harmoniques impaires (clarinette → carré)' },
+  { id: 'bell', label: 'Cloche (partiels inharmoniques)' },
+  { id: 'sync', label: 'Synchro (balayage mordant)' },
+  { id: 'growl', label: 'Growl (FM de plus en plus sale)' },
+  { id: 'reso', label: 'Résonance (pic qui balaie les harmoniques)' },
   { id: 'drawn', label: 'Dessinée (à la souris)' },
 ];
 export const WT_FRAMES = 8;
@@ -192,6 +199,30 @@ function tableFrames(id: string, drawn: number[]): number[][] {
         ),
       );
     }
+    case 'organ': {
+      // registrations d'orgue : tirettes 16', 8', 5 1/3', 4', 2 2/3', 2', 1 3/5', 1 1/3', 1'
+      const regs = [
+        [0, 8, 0, 0, 0, 0, 0, 0, 0], [8, 8, 0, 0, 0, 0, 0, 0, 0], [8, 8, 8, 0, 0, 0, 0, 0, 0], [8, 8, 6, 8, 0, 0, 0, 0, 0],
+        [6, 8, 8, 6, 6, 0, 0, 0, 0], [8, 8, 8, 8, 6, 6, 0, 0, 0], [8, 6, 8, 6, 8, 6, 4, 4, 0], [8, 8, 8, 8, 8, 8, 8, 8, 8],
+      ];
+      const ratios = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8];
+      return regs.map((r) => make((x) => r.reduce((acc, lv, i) => acc + (lv / 8) * Math.sin(2 * Math.PI * ratios[i] * 2 * x) * (ratios[i] < 1 ? 0 : 1) + (ratios[i] < 1 ? (lv / 8) * Math.sin(2 * Math.PI * x) : 0), 0)));
+    }
+    case 'odd':
+      return [1, 2, 3, 4, 6, 9, 14, 22].map((m) => fromHarmonics(Array.from({ length: 2 * m }, (_, k) => (k % 2 === 0 ? 1 / (k + 1) : 0))));
+    case 'bell':
+      // partiels de cloche (rapports non entiers) de plus en plus présents
+      return [0, 1, 2, 3, 4, 5, 6, 7].map((k) =>
+        make((x) => Math.sin(2 * Math.PI * x) + (k / 7) * (0.6 * Math.sin(2 * Math.PI * 2 * x + 0.5) + 0.5 * Math.sin(2 * Math.PI * 3 * x * 1.0) + 0.4 * Math.sin(2 * Math.PI * 5 * x) + 0.3 * Math.sin(2 * Math.PI * 7 * x + 1) + 0.25 * Math.sin(2 * Math.PI * 9 * x))),
+      );
+    case 'sync':
+      // dent de scie « synchronisée » : période interne de plus en plus courte
+      return [1, 1.4, 1.8, 2.3, 2.9, 3.6, 4.5, 5.6].map((r) => make((x) => 2 * ((x * r) % 1) - 1));
+    case 'growl':
+      return [0, 0.8, 1.6, 2.5, 3.5, 4.6, 5.8, 7.2].map((I) => make((x) => Math.sin(2 * Math.PI * x + I * Math.sin(2 * Math.PI * x) + (I / 3) * Math.sin(2 * Math.PI * 2 * x))));
+    case 'reso':
+      // une dent de scie dont une harmonique ressort fortement, de la 2e à la 16e
+      return [2, 3, 4, 6, 8, 10, 13, 16].map((h) => fromHarmonics(Array.from({ length: 40 }, (_, k) => (1 / (k + 1)) * (1 + 6 * Math.exp(-(((k + 1 - h) / 1.2) ** 2))))));
     case 'drawn': {
       // onde dessinée, de plus en plus détaillée : du sinus qui lui ressemble à l'onde telle quelle
       const d = drawn.length ? drawn : sineDraw();
@@ -285,6 +316,19 @@ export const PATCH_PRESETS: { name: string; patch: Partial<Patch> }[] = [
 /** Sons créés (identifiant « c:… » → nom et réglages), partagés par tous les synthés (export compris) */
 const customSounds = new Map<string, { name: string; patch: Patch }>();
 
+/** Banque de sons (factory-sounds.ts), identifiants « c:f-… » ; réglages complétés à la demande */
+const factoryById = new Map(FACTORY.map((f) => [`c:f-${f.key}`, f]));
+const factoryPatches = new Map<string, Patch>();
+function factoryPatch(id: string): Patch | undefined {
+  const f = factoryById.get(id);
+  if (!f) return undefined;
+  let p = factoryPatches.get(id);
+  if (!p) factoryPatches.set(id, (p = { ...DEFAULT_PATCH, ...f.patch }));
+  return p;
+}
+/** Sons de la banque, par familles (pour l'éditeur de sons) */
+export const factorySounds = () => FACTORY.map((f) => ({ id: `c:f-${f.key}` as SoundId, label: f.label, group: f.group, patch: factoryPatch(`c:f-${f.key}`)! }));
+
 export function setCustomSounds(list: { id: string; name: string; patch: Patch }[]) {
   customSounds.clear();
   for (const x of list) customSounds.set(x.id, { name: x.name, patch: { ...DEFAULT_PATCH, ...x.patch } });
@@ -298,11 +342,12 @@ export function setEditingPatch(patch: Patch) {
 /** Toutes les sonorités : intégrées, puis « Mes sons » */
 export function allSounds(): { id: SoundId; label: string; group: string }[] {
   const mine = [...customSounds.entries()].filter(([id]) => id !== 'c:__edit').map(([id, x]) => ({ id: id as SoundId, label: x.name, group: 'Mes sons' }));
-  return [...SOUNDS, ...mine];
+  const bank = FACTORY.map((f) => ({ id: `c:f-${f.key}` as SoundId, label: f.label, group: f.group }));
+  return [...SOUNDS, ...bank, ...mine];
 }
 
-export const soundExists = (id: string) => SOUNDS.some((s) => s.id === id) || (id.startsWith('c:') && customSounds.has(id));
-export const customPatch = (id: string): Patch | undefined => customSounds.get(id)?.patch;
+export const soundExists = (id: string) => SOUNDS.some((s) => s.id === id) || (id.startsWith('c:') && (customSounds.has(id) || factoryById.has(id)));
+export const customPatch = (id: string): Patch | undefined => customSounds.get(id)?.patch ?? factoryPatch(id);
 
 /** Réglages des cordes pincées (Karplus-Strong) */
 const PLUCK = {
@@ -635,7 +680,10 @@ export class Synth {
       case 'msx': voice = this.msx(ctx, midi, v, now); break;
       default:
         // son créé dans l'éditeur de sons (introuvable : piano doux)
-        voice = customSounds.has(sound) ? this.custom(ctx, midi, v, now, customSounds.get(sound)!.patch) : this.softPiano(ctx, midi, v, now);
+        {
+          const P = customPatch(sound);
+          voice = P ? this.custom(ctx, midi, v, now, P) : this.softPiano(ctx, midi, v, now);
+        }
     }
     this.light = false;
     this.voices.set(key, voice);
