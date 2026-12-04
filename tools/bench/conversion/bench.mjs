@@ -18,6 +18,7 @@ for (const kv of (process.env.ASET ?? '').split(';').filter(Boolean)) { const [k
 for (const kv of (process.env.BEATSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.BEAT[k] = JSON.parse(v); }
 for (const kv of (process.env.CLSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.CLEAN[k] = JSON.parse(v); }
 for (const kv of (process.env.MSET ?? '').split(';').filter(Boolean)) { const [k, v] = kv.split('='); M.MEL[k] = JSON.parse(v); }
+if (process.env.MELMODEL) M.setMelodyModel(JSON.parse(fs.readFileSync(process.env.MELMODEL)));
 // courbe des attaques audio, calculée comme dans l'app (mono 22 050 Hz)
 function fluxOf(dir, name) {
   if (!process.env.NOBT) {

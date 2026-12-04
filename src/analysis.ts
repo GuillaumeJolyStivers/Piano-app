@@ -16,6 +16,7 @@ import { nearestBass, placeOctaves, simplifyRhythm, unifyRepeats } from './arran
 import type { Difficulty, RawNote } from './arrange';
 import { averageBpm, estimateTempo, makeWarp, trackBeats } from './tempo';
 import type { Hand, Note } from './types';
+import { melodyFeatures, melodyProb, type MelodyModel } from './melody-features';
 
 const FR = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
 
@@ -727,7 +728,13 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
  * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
  * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
  */
-export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 1.3, rep: 0, under: 0, minHold: 0, pulse: 1 };
+export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 1.3, rep: 0, under: 0, minHold: 0, pulse: 1, clf: 0 };
+
+/** Classifieur de notes de mélodie (melody-features.ts) ; sans modèle, le sélecteur s'en passe */
+let melModel: MelodyModel | null = null;
+export function setMelodyModel(m: MelodyModel | null) {
+  melModel = m;
+}
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
 export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false, pulse = 1): RawNote[] {
@@ -765,6 +772,13 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
   }
   // une piste séparée est propre : on peut être moins strict ; une piste MIDI est exacte : on garde tout
   const threshold = keepAll ? -10 : fromStem ? MEL.thrStem : MEL.thrMix;
+  // probabilité d'être une note de mélodie, selon le classifieur appris (mélange seulement)
+  const pMel = new Map<RawNote, number>();
+  if (!fromStem && MEL.clf && melModel) {
+    const kept = src.filter((n) => n.midi >= 52);
+    const F = melodyFeatures(kept, 60 / bpm, offset);
+    kept.forEach((n, i) => pMel.set(n, melodyProb(melModel!, F[i])));
+  }
   // note la plus aiguë parmi celles qui sonnent à son début (mélange seulement)
   const topOf = new Set<RawNote>();
   if (!fromStem && MEL.top) {
@@ -783,7 +797,8 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
     ((n.amp ?? 1) / localMax.get(n)!) * MEL.ampW +
     MEL.regW * Math.max(0, Math.min(1, (n.midi - 55) / 24)) +
     MEL.durW * Math.min(1, n.dur / beat) +
-    (topOf.has(origOf.get(n) ?? n) ? MEL.top : 0) -
+    (topOf.has(origOf.get(n) ?? n) ? MEL.top : 0) +
+    MEL.clf * ((pMel.get(origOf.get(n) ?? n) ?? 0.5) - 0.5) * 2 -
     threshold;
 
   // états : chaque note candidate du groupe, ou « rien » (qui garde la dernière hauteur)
