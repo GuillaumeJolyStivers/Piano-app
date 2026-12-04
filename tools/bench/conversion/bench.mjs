@@ -90,7 +90,17 @@ for (const S of SONGS) {
     let raw, stems = {};
     if (mode === 'B') { if (!fs.existsSync(`${dir}/audio/${S.audio}.sep.json`)) continue; const sep = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.sep.json`)); raw = M.notesFromModel(sep.frames, sep.onsets, 0.5); stems = M.stemNotes(sep, 0.5);
       const vt = `${dir}/audio/${S.audio}.voicetrack.f32`;
-      if (!process.env.NOVOICE && fs.existsSync(vt)) { const b = fs.readFileSync(vt); const a = new Float32Array(b.buffer, b.byteOffset, b.length / 4); const n = a.length / 3; stems.voice = M.voiceNotes({ pitch: a.slice(0, n), confidence: a.slice(n, 2 * n), loudness: a.slice(2 * n) }); } }
+      const gf = process.env.VOICESRC ? `${dir}/audio/${S.audio}.${process.env.VOICESRC}.json` : null;
+      if (gf && fs.existsSync(gf)) {
+        // voix transcrite par GAME (data-prep/game.py) à la place du suivi SwiftF0 + découpage
+        const gn = JSON.parse(fs.readFileSync(gf)).notes;
+        // accordage de l'enregistrement : moyenne circulaire des écarts au demi-ton (pondérée par la durée)
+        let cs = 0, sn = 0;
+        for (const n of gn) { const w = n.end - n.start, ph = 2 * Math.PI * n.pitch; cs += w * Math.cos(ph); sn += w * Math.sin(ph); }
+        const tune = process.env.NOTUNE ? 0 : Math.atan2(sn, cs) / (2 * Math.PI);
+        if (process.env.TUNEDBG) console.log(`   ${S.id} : accordage GAME ${(tune * 100).toFixed(0)} centièmes`);
+        stems.voice = gn.map((n) => { const p = n.pitch - tune; return { midi: Math.round(p), time: n.start, dur: Math.max(0.05, n.end - n.start), amp: 0.8, onset: 0.9, bend: p - Math.round(p) }; });
+      } else if (!process.env.NOVOICE && fs.existsSync(vt)) { const b = fs.readFileSync(vt); const a = new Float32Array(b.buffer, b.byteOffset, b.length / 4); const n = a.length / 3; stems.voice = M.voiceNotes({ pitch: a.slice(0, n), confidence: a.slice(n, 2 * n), loudness: a.slice(2 * n) }); } }
     else if (mode === 'P') {
       // reprise piano de Pop2Piano (data-prep/pop2piano.py) ; P2P=composer1…composer21
       const f = `${dir}/audio/${S.audio}.p2p-${process.env.P2P ?? 'composer1'}.json`;
