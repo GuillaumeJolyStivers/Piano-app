@@ -308,7 +308,18 @@ for (const S of SONGS) {
     if (melA.length) { const mt = timeAgreement(melA, R, 3, S.end); const mo = onsetF1(melA, R, 0.15, true); row.mel = mt.accord; row.melOn = mo.f1; txt += ` | mélodie : dans le temps ${pct(mt.accord)}, débuts F1 ${pct(mo.f1)}`; }
     if (S._us) txt += ` (réf. UltraStar, calage voix ${pct(S._us.agree)})`;
     if (melA.length && stems?.voice?.length) { const vv = stems.voice.filter((n) => n.time < S.end); const vo = onsetF1(melA, vv, 0.1, true); const va = timeAgreement(melA, vv, 3, S.end); row.voiceOn = vo.f1; txt += ` | voix brute : dans le temps ${pct(va.accord)}, débuts F1 ${pct(vo.f1)}`; }
-    if (bassA.length) { const bt = timeAgreement(bassA, L, 3, S.end); row.bass = bt.accord; txt += ` | basse ${pct(bt.accord)}`; }
+    if (bassA.length) {
+      const bt = timeAgreement(bassA, L, 3, S.end); row.bass = bt.accord; txt += ` | basse ${pct(bt.accord)}`;
+      // détail : part du temps où la main gauche joue quand la basse sonne ; à chaque attaque de la basse de
+      // référence, la main gauche sonne-t-elle la bonne note ? ; notes brutes de la piste de basse séparée
+      const at = bassA.filter((n) => n.time >= 3);
+      const okAt = at.filter((r) => L.some((h) => r.time + 0.05 >= h.time && r.time + 0.05 < h.time + h.dur + 0.03 && h.midi % 12 === r.midi % 12)).length;
+      row.bassCov = bt.couverture; row.bassOn = okAt / Math.max(1, at.length);
+      txt += ` (couverture ${pct(bt.couverture)}, juste aux attaques ${pct(okAt / Math.max(1, at.length))}`;
+      if (a.bassSrc?.length) { const bs = a.bassSrc.map(back).filter((n) => n.time < S.end); const f = onsetF1(bassA, bs, 0.1, true); const f8 = onsetF1(bassA, bs, 0.1, false); txt += `, piste séparée : ${bs.length} notes pour ${bassA.length}, débuts F1 ${pct(f.f1)} (octave juste ${pct(f8.f1)})`; }
+      else txt += ', sans piste de basse';
+      txt += ')';
+    }
     txt += `\n        échelle ${scale}, calage ${g.toFixed(2)} s, dérive ${(Math.min(...offs) - g).toFixed(2)}..${(Math.max(...offs) - g).toFixed(2)} s | confusions : ${Object.entries(conf).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + '×' + v).join(' ')}`;
     // retouches nécessaires pour retrouver la mélodie de référence à partir d'un arrangement
     const scoreArr = (ar) => {
