@@ -40,12 +40,13 @@ function write(key: string, value: unknown): boolean {
 }
 
 // Format compact pour économiser l'espace : [midi, time, dur, hand]
-type Packed = Omit<Song, 'notes' | 'backing'> & { c?: [number, string][] } & { n: [number, number, number, 0 | 1][]; b?: number[][] };
+type Packed = Omit<Song, 'notes' | 'backing' | 'heard'> & { c?: [number, string][]; h?: [number, number, number][] } & { n: [number, number, number, 0 | 1][]; b?: number[][] };
 
 export function loadUserSongs(): Song[] {
-  return read<Packed[]>(K_SONGS, []).map(({ n, b, c, ...s }) => ({
+  return read<Packed[]>(K_SONGS, []).map(({ n, b, c, h, ...s }) => ({
     ...s,
     ...(c ? { chords: c.map(([time, name]) => ({ time, name })) } : {}),
+    ...(h ? { heard: h.map(([midi, time, dur]) => ({ midi, time, dur })) } : {}),
     notes: n.map(([midi, time, dur, h]) => ({ midi, time, dur, hand: h ? 'R' : 'L' })),
     ...(b ? { backing: b.map(([midi, time, dur, vel, tr]) => ({ midi, time, dur, vel, ...(tr !== undefined ? { tr } : {}) })) } : {}),
   }));
@@ -53,9 +54,11 @@ export function loadUserSongs(): Song[] {
 
 export function saveUserSongs(songs: Song[]): boolean {
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
-  const packed: Packed[] = songs.map(({ notes, backing, chords, ...s }) => ({
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const packed: Packed[] = songs.map(({ notes, backing, chords, heard, ...s }) => ({
     ...s,
     ...(chords?.length ? { c: chords.map((x) => [r3(x.time), x.name] as [number, string]) } : {}),
+    ...(heard?.length ? { h: heard.map((x) => [x.midi, r2(x.time), r2(x.dur)] as [number, number, number]) } : {}),
     n: notes.map((x) => [x.midi, r3(x.time), r3(x.dur), x.hand === 'R' ? 1 : 0]),
     ...(backing?.length ? { b: backing.map((x) => [x.midi, r3(x.time), r3(x.dur), x.vel ?? 70, ...(x.tr !== undefined ? [x.tr] : [])]) } : {}),
   }));

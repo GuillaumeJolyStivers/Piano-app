@@ -175,6 +175,10 @@ export function songFromAnalysis(
   for (const n of notes) n.time = Math.max(0, n.time - barStart);
   backing = (backing ?? []).map((n) => ({ ...n, time: n.time - barStart })).filter((n) => n.time >= 0);
   chords = chords?.map((c) => ({ ...c, time: c.time - barStart })).filter((c) => c.time > -bar);
+  // notes entendues (mélange et voix) : propositions de correction dans l'éditeur
+  const heard = [...a.raw, ...(a.melodySrc ?? [])]
+    .filter((n) => n.time - barStart >= 0 && n.dur >= 0.05 && n.midi >= 36 && n.midi <= 96)
+    .map((n) => ({ midi: n.midi + (transpose ?? 0), time: +(n.time - barStart).toFixed(3), dur: +n.dur.toFixed(3) }));
 
   const label = accomp
     ? `accompagnement ${ACCOMP_STYLES.find((s) => s.id === accomp.style)?.label.toLowerCase()}`
@@ -193,6 +197,7 @@ export function songFromAnalysis(
     notes,
     ...(backing.length ? { backing } : {}),
     ...(chords?.length ? { chords } : {}),
+    ...(heard.length ? { heard } : {}),
     source: 'audio',
     createdAt: Date.now(),
   };

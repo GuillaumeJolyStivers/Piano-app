@@ -190,6 +190,7 @@
         <button id="ed-play" class="btn small">▶ Écouter</button>
         <button id="ed-rec" class="btn small" title="Une mesure de décompte, puis ce que tu joues au piano s'écrit (calé sur la grille)">⏺ Enregistrer en jouant</button>
         <label class="toggle" title="Un clic à chaque temps pendant l'écoute"><input type="checkbox" id="ed-metro" /> Métronome</label>
+        <label class="toggle hidden" id="ed-heard-wrap" title="Contours gris : les notes entendues à la conversion, pour repérer la bonne note"><input type="checkbox" id="ed-heard" checked /> 👂 Notes entendues</label>
         <span class="ed-group">
           <button id="ed-undo" class="btn small" title="Annuler (Cmd+Z)">↶</button>
           <button id="ed-redo" class="btn small" title="Rétablir (Cmd+Maj+Z)">↷</button>
@@ -202,6 +203,7 @@
           <button id="ed-sel-r" class="btn small">→ Main droite</button>
           <button id="ed-sel-up" class="btn small" title="Monter les notes sélectionnées d'une octave (Maj + ↑)">Octave +</button>
           <button id="ed-sel-down" class="btn small" title="Descendre les notes sélectionnées d'une octave (Maj + ↓)">Octave −</button>
+          <button id="ed-sel-heard" class="btn small hidden" title="Remplacer la note par la note entendue suivante à cet instant (touche H ; Maj+H vers le bas)">👂 Note entendue (H)</button>
           <button id="ed-sel-snap" class="btn small" title="Caler le début et la durée des notes sélectionnées sur la grille">⊞ Caler sur la grille</button>
           <button id="ed-sel-del" class="btn small">🗑 Supprimer</button>
         </span>
@@ -226,7 +228,7 @@
         Clic : ajouter · glisser une note : déplacer · bord droit : allonger · clic droit : supprimer ·
         clic sur la règle : tête de lecture, glisser sur la règle : choisir des mesures · <kbd>Espace</kbd> écouter ou arrêter · flèches : déplacer la sélection
         (<kbd>Maj</kbd> + ↑↓ : octave) · <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd> copier, coller, dupliquer ·
-        <kbd>Cmd</kbd>+<kbd>Z</kbd> annuler · pincer ou <kbd>Cmd</kbd> + molette : zoom
+        <kbd>Cmd</kbd>+<kbd>Z</kbd> annuler · <kbd>H</kbd> / <kbd>Maj</kbd>+<kbd>H</kbd> : note entendue au-dessus / au-dessous (morceaux convertis) · pincer ou <kbd>Cmd</kbd> + molette : zoom
       </p>
     </section>
 

@@ -51,11 +51,18 @@ type Drag =
  * État pour « annuler » : la feuille affichée est copiée ; les autres sont gardées telles quelles
  * (leurs notes ne sont jamais modifiées sur place : elles sont recopiées avant de devenir modifiables).
  */
+interface HeardMark {
+  start: number;
+  len: number;
+  midi: number;
+}
+
 interface Snap {
   cur: number;
   played: number;
   sheets: (Omit<Sheet, 'notes'> & { notes: ENote[] | string })[];
   chords: { start: number; name: string }[];
+  heard: HeardMark[];
 }
 
 const LO = 21;
@@ -116,6 +123,9 @@ export class Editor {
   private playing: { startBeat: number; t0: number; timers: number[]; end: number; events: { at: number; fn: () => void }[]; next: number } | null = null;
   /** Accords du morceau (en temps : ils suivent un changement de tempo) */
   private chordMarks: { start: number; name: string }[] = [];
+  /** Notes entendues à la conversion (en temps) : affichées en contour, proposées avec la touche H */
+  private heardMarks: HeardMark[] = [];
+  private showHeard = true;
   private metronome = false;
   /** Enregistrement en jouant : début (en temps), touches enfoncées (temps d'appui) */
   private recording: { from: number; held: Map<number, number>; count: number } | null = null;
@@ -173,6 +183,7 @@ export class Editor {
     this.cur = 0;
     this.played = 0;
     this.chordMarks = (song?.chords ?? []).map((c) => ({ start: c.time / spb, name: c.name }));
+    this.heardMarks = (song?.heard ?? []).map((h) => ({ start: h.time / spb, len: h.dur / spb, midi: h.midi }));
     this.selected.clear();
     this.undoStack = [];
     this.redoStack = [];
@@ -249,6 +260,7 @@ export class Editor {
       cur: this.cur,
       played: this.played,
       chords: this.chordMarks,
+      heard: this.heardMarks,
       sheets: this.sheets.map((sh, i) => ({ ...sh, notes: i === this.cur ? JSON.stringify(sh.notes) : sh.notes })),
     };
   }
@@ -260,6 +272,7 @@ export class Editor {
       st.cur === this.cur &&
       st.played === this.played &&
       st.chords === this.chordMarks &&
+      st.heard === this.heardMarks &&
       st.sheets.length === this.sheets.length &&
       st.sheets.every((sh, i) => (i === this.cur ? sh.notes === JSON.stringify(this.notes) : sh.notes === this.sheets[i].notes) && sh.sound === this.sheets[i].sound && sh.name === this.sheets[i].name)
     );
@@ -278,6 +291,7 @@ export class Editor {
     this.cur = state.cur;
     this.played = state.played;
     this.chordMarks = state.chords;
+    this.heardMarks = state.heard;
     this.nextId = this.sheets.reduce((m, sh) => sh.notes.reduce((k, n) => Math.max(k, n.id), m), 0) + 1;
     for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
     this.dirty = true;
@@ -330,6 +344,45 @@ export class Editor {
     this.syncUi();
   }
 
+  /**
+   * Note sélectionnée remplacée par la note entendue suivante (dir 1 : au-dessus, -1 : au-dessous) parmi
+   * celles qui commencent au même instant ou sonnent déjà, à leur octave ou ramenées près de la note.
+   */
+  private heardAlt(dir: 1 | -1) {
+    const sel = this.selectedNotes();
+    if (!this.heardMarks.length) {
+      this.deps.toast('Pas de notes entendues pour ce morceau (seulement pour les morceaux convertis depuis un fichier audio).');
+      return;
+    }
+    if (sel.length !== 1) {
+      this.deps.toast('Sélectionne une seule note pour lui proposer les notes entendues à cet instant.');
+      return;
+    }
+    const n = sel[0];
+    const win = Math.max(0.3, this.snap * 0.6);
+    const near = this.heardMarks.filter((h) => Math.abs(h.start - n.start) <= win || (h.start < n.start && h.start + h.len > n.start + 0.1));
+    const cands = new Set<number>();
+    for (const h of near) {
+      cands.add(h.midi);
+      let k = h.midi;
+      while (k - n.midi > 6) k -= 12;
+      while (n.midi - k > 6) k += 12;
+      cands.add(k);
+    }
+    const list = [...cands].filter((m) => m >= LO && m <= HI).sort((a, b) => a - b);
+    const next = dir > 0 ? list.find((m) => m > n.midi) : [...list].reverse().find((m) => m < n.midi);
+    if (next === undefined) {
+      this.deps.toast(list.length ? `Plus de note entendue ${dir > 0 ? 'au-dessus' : 'au-dessous'} (Maj+H pour l’autre sens).` : 'Aucune note entendue à cet instant.');
+      return;
+    }
+    this.checkpoint();
+    n.midi = next;
+    this.preview(next);
+    const names = [...new Set(list.map((m) => frName(m).replace(/-?\d+$/, '')))];
+    this.syncUi();
+    this.deps.toast(`${frName(next)} · notes entendues ici : ${names.join(', ')}`);
+  }
+
   private nudge(dBeat: number, dMidi: number) {
     const sel = this.selectedNotes();
     if (!sel.length) return;
@@ -367,6 +420,7 @@ export class Editor {
     const clip = (start: number, len: number) => (by < 0 && start < cut - 1e-6 && start + len > cut ? Math.max(this.snap, cut - start) : len);
     for (const sh of this.sheets) sh.notes = sh.notes.filter((n) => !inCut(n.start)).map((n) => ({ ...n, len: clip(n.start, n.len), start: move(n.start) }));
     this.chordMarks = this.chordMarks.filter((c) => !inCut(c.start)).map((c) => ({ ...c, start: move(c.start) }));
+    this.heardMarks = this.heardMarks.filter((h) => !inCut(h.start)).map((h) => ({ ...h, start: move(h.start) }));
     for (const id of [...this.selected]) if (!this.notes.some((n) => n.id === id)) this.selected.delete(id);
   }
 
@@ -406,6 +460,7 @@ export class Editor {
     const inside = <T extends { start: number }>(x: T) => x.start >= a - 1e-6 && x.start < b - 1e-6;
     const copies = this.sheets.map((sh) => sh.notes.filter(inside));
     const chords = this.chordMarks.filter(inside);
+    const heard = this.heardMarks.filter(inside);
     this.shiftFrom(b, len);
     this.selected.clear();
     this.sheets.forEach((sh, i) => {
@@ -414,6 +469,7 @@ export class Editor {
       if (i === this.cur) for (const n of add) this.selected.add(n.id);
     });
     this.chordMarks = [...this.chordMarks, ...chords.map((x) => ({ ...x, start: x.start + len }))].sort((x, y) => x.start - y.start);
+    this.heardMarks = [...this.heardMarks, ...heard.map((x) => ({ ...x, start: x.start + len }))];
     this.barSel = { from: s.to, to: s.to + (s.to - s.from) };
     this.deps.toast('Mesures dupliquées à la suite.');
     this.syncUi();
@@ -670,6 +726,7 @@ export class Editor {
       backing: backing.length ? backing : undefined,
       tracks: tracks?.length ? tracks : undefined,
       chords: chords.length ? chords : undefined,
+      heard: this.heardMarks.length ? this.heardMarks.map((h) => ({ midi: h.midi, time: +(h.start * spb).toFixed(3), dur: +(h.len * spb).toFixed(3) })) : undefined,
       sound,
       partName: main.name !== 'Clavier' ? main.name : undefined,
       source: keepId ? this.source!.source : 'edit',
@@ -700,6 +757,10 @@ export class Editor {
     $<HTMLButtonElement>('ed-play').disabled = !!this.recording;
     const n = this.selected.size;
     for (const id of ['ed-sel-r', 'ed-sel-l', 'ed-sel-del', 'ed-sel-up', 'ed-sel-down', 'ed-sel-snap']) $<HTMLButtonElement>(id).disabled = !n;
+    $('ed-sel-heard').classList.toggle('hidden', !this.heardMarks.length);
+    $<HTMLButtonElement>('ed-sel-heard').disabled = n !== 1;
+    $('ed-heard-wrap').classList.toggle('hidden', !this.heardMarks.length);
+    $<HTMLInputElement>('ed-heard').checked = this.showHeard;
     // les mains n'ont de sens que sur la feuille jouée au clavier
     const mainSheet = this.cur === this.played;
     for (const id of ['ed-sel-r', 'ed-sel-l']) $(id).classList.toggle('hidden', !mainSheet);
@@ -926,6 +987,8 @@ export class Editor {
     $('ed-sel-del').addEventListener('click', () => this.deleteSelected());
     $('ed-sel-up').addEventListener('click', () => this.nudge(0, 12));
     $('ed-sel-down').addEventListener('click', () => this.nudge(0, -12));
+    $('ed-sel-heard').addEventListener('click', () => this.heardAlt(1));
+    $<HTMLInputElement>('ed-heard').addEventListener('change', (e) => { this.showHeard = (e.target as HTMLInputElement).checked; (e.target as HTMLInputElement).blur(); this.syncUi(); });
     $('ed-sel-snap').addEventListener('click', () => this.quantizeSelected());
     $('ed-bar-ins').addEventListener('click', () => this.insertBar());
     $('ed-bar-dup').addEventListener('click', () => this.duplicateBars());
@@ -1137,6 +1200,7 @@ export class Editor {
         else { this.playhead = Math.max(0, this.playhead + dir * this.snap); this.followPlayhead(); }
         break;
       }
+      case 'h': case 'H': e.preventDefault(); this.heardAlt(e.shiftKey ? -1 : 1); break;
       case 'ArrowUp': case 'ArrowDown':
         e.preventDefault();
         this.nudge(0, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 12 : 1));
@@ -1234,6 +1298,20 @@ export class Editor {
       }
       ctx.globalAlpha = 1;
     });
+
+    // notes entendues à la conversion : contours discrets, pour repérer la bonne note
+    if (this.showHeard && this.heardMarks.length) {
+      ctx.strokeStyle = 'rgba(170,180,220,0.55)';
+      ctx.lineWidth = 1;
+      for (const h of this.heardMarks) {
+        const x0 = this.xOf(h.start);
+        const w = h.len * this.pxPerBeat;
+        if (x0 + w < KB_W || x0 > W) continue;
+        const y = this.yOf(h.midi);
+        if (y + this.rowH < RULER_H || y > H) continue;
+        ctx.strokeRect(Math.max(KB_W, x0) + 0.5, y + 2.5, Math.max(3, w - 1), this.rowH - 5);
+      }
+    }
 
     // notes
     ctx.font = `600 ${Math.min(11, this.rowH - 3)}px system-ui, sans-serif`;

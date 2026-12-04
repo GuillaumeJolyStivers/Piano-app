@@ -45,6 +45,9 @@ export interface Song {
   tracks?: BackingTrack[];
   /** Noms des accords à afficher au-dessus des notes (accompagnement) */
   chords?: { time: number; name: string }[];
+  /** Notes entendues à la conversion (secondes, transposées comme le morceau) : l'éditeur les propose
+   *  pour corriger une note fausse */
+  heard?: { midi: number; time: number; dur: number }[];
   /** Son du morceau dans le jeu (feuille jouée au clavier) ; absent : le son choisi dans le jeu */
   sound?: SoundId;
   /** Nom de la feuille jouée au clavier (éditeur) */
