@@ -5,6 +5,7 @@ const S = process.argv[2];
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
   await p.goto('http://localhost:4174/');
   await p.setInputFiles('#audio-file', S + '/audio/song-G.wav');
+  await p.uncheck('#convert-separate'); // conversion rapide (sans séparation)
   await p.click('#convert-go');
   await p.waitForSelector('#convert-step2:not(.hidden)', { timeout: 300000 });
   const sum = async () => (await p.textContent('#analysis-summary')).replace(/\s+/g, ' ') + ' | ' + await p.textContent('#arrangement-info') + ' | ' + await p.textContent('#easykey-info');

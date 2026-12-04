@@ -16,6 +16,7 @@ const cases = process.argv.slice(3).length ? process.argv.slice(3) : ['valse:3',
   for (const c of cases) {
     const [name, want] = c.split(':');
     await p.setInputFiles('#audio-file', `${S}/audio/${name}.wav`);
+  await p.uncheck('#convert-separate'); // conversion rapide (sans séparation)
     await p.click('#convert-go'); // « Analyser »
     await p.waitForSelector('#convert-step2:not(.hidden)', { timeout: 900000 });
     await p.waitForTimeout(300);

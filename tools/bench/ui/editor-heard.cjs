@@ -14,6 +14,7 @@ const name = process.argv[3] ?? 'valse';
   await p.evaluate(() => localStorage.clear());
   await p.reload();
   await p.setInputFiles('#audio-file', `${S}/audio/${name}.wav`);
+  await p.uncheck('#convert-separate'); // conversion rapide (sans séparation)
   await p.click('#convert-go');
   await p.waitForSelector('#convert-step2:not(.hidden)', { timeout: 900000 });
   await p.fill('#convert-title', `Test ${name}`);

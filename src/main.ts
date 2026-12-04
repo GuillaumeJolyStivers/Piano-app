@@ -427,10 +427,12 @@ let previewSong: Song | null = null;
 const previewTimers: number[] = [];
 
 function loadSeparatePref(): boolean {
-  try { return localStorage.getItem('pr.separate.v1') === '1'; } catch { return false; }
+  // cochée par défaut : pour une chanson, la séparation divise les corrections par 2 à 3 (banc de test) ;
+  // on garde le choix de l'utilisateur s'il l'a décochée
+  try { return localStorage.getItem('pr.separate.v2') !== '0'; } catch { return true; }
 }
 function saveSeparatePref(v: boolean) {
-  try { localStorage.setItem('pr.separate.v1', v ? '1' : '0'); } catch { /* sans importance */ }
+  try { localStorage.setItem('pr.separate.v2', v ? '1' : '0'); } catch { /* sans importance */ }
 }
 
 function stopPreview() {
