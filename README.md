@@ -156,4 +156,7 @@ npm run dev
   et [`@mediabunny/flac-encoder`](https://www.npmjs.com/package/@mediabunny/flac-encoder) (libFLAC),
   chargées seulement au moment d'un export audio. Les autres codecs (Opus, AAC…) sont ceux du
   navigateur (WebCodecs).
-- Suivi de la voix chantée : [SwiftF0](https://pypi.org/project/swift-f0/) de Lars Nieradzik (licence MIT).
+- Transcription du chant en notes (mode séparation) : [GAME](https://github.com/openvpi/GAME) d'OpenVPI
+  (code MIT ; poids de la version 1.0.0 « small » sous licence CC BY-NC-SA 4.0, usage non commercial), copie
+  ONNX [bdsqlsz/GAME-1.0-small-ONNX](https://huggingface.co/bdsqlsz/GAME-1.0-small-ONNX).
+- Suivi de la voix chantée : [SwiftF0](https://pypi.org/project/swift-f0/) de Lars Nieradzik (licence MIT). Sert de repli si GAME est indisponible.
