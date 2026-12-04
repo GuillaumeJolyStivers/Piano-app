@@ -90,7 +90,9 @@ for (const S of SONGS) {
     let raw, stems = {};
     if (mode === 'B') { if (!fs.existsSync(`${dir}/audio/${S.audio}.sep.json`)) continue; const sep = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.sep.json`)); raw = M.notesFromModel(sep.frames, sep.onsets, 0.5); stems = M.stemNotes(sep, 0.5);
       const vt = `${dir}/audio/${S.audio}.voicetrack.f32`;
-      const gf = process.env.VOICESRC ? `${dir}/audio/${S.audio}.${process.env.VOICESRC}.json` : null;
+      // comme l'app : voix transcrite par GAME (fichier game-web, sinon game-small) ; VOICESRC=swift pour l'ancien suivi
+      const vsrc = process.env.VOICESRC ?? (fs.existsSync(`${dir}/audio/${S.audio}.game-web.json`) ? 'game-web' : 'game-small');
+      const gf = vsrc === 'swift' ? null : `${dir}/audio/${S.audio}.${vsrc}.json`;
       if (gf && fs.existsSync(gf)) {
         // voix transcrite par GAME (data-prep/game.py) à la place du suivi SwiftF0 + découpage
         const gn = JSON.parse(fs.readFileSync(gf)).notes;
