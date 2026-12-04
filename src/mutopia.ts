@@ -27,6 +27,18 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).p
 
 let catalog: MutopiaPiece[] | null = null;
 
+/** Mots français → équivalents des titres (souvent en anglais, allemand ou italien) */
+const SYN: Record<string, string[]> = {
+  menuet: ['minuet', 'menuett', 'minuetto'], valse: ['waltz', 'walzer', 'valse'], sonate: ['sonata', 'sonatina', 'sonatine'],
+  sonatine: ['sonatina', 'sonatine'], etude: ['etude', 'study', 'studie', 'studio'], berceuse: ['berceuse', 'lullaby', 'wiegenlied', 'cradle'],
+  marche: ['march', 'marsch', 'marcia', 'marche'], prelude: ['prelude', 'praeludium', 'preludio'], fugue: ['fugue', 'fuga'],
+  nocturne: ['nocturne', 'notturno'], polonaise: ['polonaise', 'polacca'], chanson: ['song', 'lied', 'chanson', 'canzone'],
+  danse: ['dance', 'tanz', 'danza', 'danse'], noel: ['christmas', 'noel', 'weihnacht', 'carol'], ecossaise: ['ecossaise', 'scottish'],
+  allemande: ['allemande'], gigue: ['gigue', 'jig', 'giga'], rondo: ['rondo', 'rondeau'], invention: ['invention'],
+  impromptu: ['impromptu'], fantaisie: ['fantasia', 'fantasie', 'fantaisie', 'fantasy'], variations: ['variation', 'variazioni'],
+};
+const alts = (w: string) => SYN[w] ?? SYN[w.replace(/s$/, '')] ?? [w];
+
 async function load(): Promise<MutopiaPiece[]> {
   if (catalog) return catalog;
   const r = await fetch(new URL('mutopia/catalog.json', document.baseURI));
@@ -60,7 +72,10 @@ export function initMutopia(onPick: (file: File, piece: MutopiaPiece) => void, t
         (!inst.value || p.i === inst.value) &&
         (!style.value || p.s === style.value) &&
         (!level.value || p.lv <= +level.value) &&
-        words.every((w) => norm(`${p.t} ${p.c} ${p.o ?? ''} ${p.a ?? ''}`).includes(w)),
+        words.every((w) => {
+          const hay = norm(`${p.t} ${p.c} ${p.o ?? ''} ${p.a ?? ''}`);
+          return hay.includes(w) || alts(w).some((x) => hay.includes(x));
+        }),
     );
     count.textContent = `${res.length} pièce${res.length > 1 ? 's' : ''}${res.length > 150 ? ' (150 premières affichées)' : ''}`;
     list.replaceChildren(
@@ -71,7 +86,7 @@ export function initMutopia(onPick: (file: File, piece: MutopiaPiece) => void, t
         const h = document.createElement('b');
         h.textContent = p.t;
         const sub = document.createElement('span');
-        sub.textContent = [p.c, p.i, p.s, `${LEVELS[p.lv] ?? ''} ≈`, fmt(p.du), p.l].filter(Boolean).join(' · ');
+        sub.textContent = [p.c, p.i, p.s, `niveau ≈ ${(LEVELS[p.lv] ?? '').toLowerCase()}`, fmt(p.du), p.l].filter(Boolean).join(' · ');
         b.append(h, sub);
         b.addEventListener('click', async () => {
           b.disabled = true;

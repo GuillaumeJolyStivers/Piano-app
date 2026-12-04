@@ -87,6 +87,12 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   d'Alberti, valse, boum-tchac/stride, bossa nova, reggae). Les accords s'enchaînent en bougeant le moins
   possible ; leurs noms s'affichent en jeu ; la mélodie peut être jouée doucement comme guide.
   Accords reconnus : majeurs, mineurs, septièmes (7, m7, maj7) et sans tierce.
+- **Partitions libres** (« 🎼 Partitions libres ») : 742 pièces avec piano du [Mutopia Project](https://www.mutopiaproject.org/)
+  (domaine public ou Creative Commons), avec recherche par titre ou compositeur (équivalences français ↔ titres
+  d'origine : menuet/minuet, valse/waltz…), filtres de formation (piano seul, chant et piano, quatre mains…), de
+  style et de niveau estimé. La pièce choisie s'ouvre dans l'import MIDI (simplification possible), et son crédit
+  (compositeur, licence) reste avec le morceau. Les MIDI sont livrés avec l'app (`public/mutopia/`, préparés par
+  `tools/mutopia/`).
 - **Import de fichiers MIDI intelligent** : chaque piste est analysée (mélodie, basse, doublures,
   accompagnement, batterie) ; seules la mélodie et la basse vont sur le clavier, simplifiées selon la
   difficulté (ou toutes les notes en « Original »), et le reste est joué automatiquement en
@@ -158,6 +164,8 @@ npm run dev
   et [`@mediabunny/flac-encoder`](https://www.npmjs.com/package/@mediabunny/flac-encoder) (libFLAC),
   chargées seulement au moment d'un export audio. Les autres codecs (Opus, AAC…) sont ceux du
   navigateur (WebCodecs).
+- Partitions libres : [Mutopia Project](https://www.mutopiaproject.org/) et ses contributeurs (domaine public,
+  CC BY, CC BY-SA ; crédit de chaque pièce affiché avec le morceau).
 - Transcription du chant en notes (mode séparation) : [GAME](https://github.com/openvpi/GAME) d'OpenVPI
   (code MIT ; poids de la version 1.0.0 « small » sous licence CC BY-NC-SA 4.0, usage non commercial), copie
   ONNX [bdsqlsz/GAME-1.0-small-ONNX](https://huggingface.co/bdsqlsz/GAME-1.0-small-ONNX).
