@@ -3,7 +3,8 @@
 // étiquette (la note appartient-elle à la mélodie de référence ?).
 // Usage : node tools/bench/conversion/melfeat.mjs ../.build/bench-cur.mjs <dossier de données> <sortie.jsonl>
 import fs from 'fs';
-import { Midi } from '@tonejs/midi';
+import midiPkg from '@tonejs/midi';
+const { Midi } = midiPkg;
 import { align } from './truth.mjs';
 
 const M = await import(process.argv[2]);
