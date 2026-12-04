@@ -9,10 +9,12 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
 ## Fonctionnalités
 
 - **Piano USB (MIDI)** : détecté automatiquement dans Google Chrome.
-- **Apprentissage** : 42 cartes en 5 niveaux (premiers pas, deux mains, se déplacer, accords et arpèges,
-  avancé) avec un objectif et un conseil par carte, la progression par niveau et la carte à faire ensuite.
-  Exercices avec les doigtés standards (positions à cinq doigts, passage du pouce, gammes, arpèges,
-  accords, basse d'Alberti, octaves) et œuvres du domaine public en versions simplifiées.
+- **Apprentissage** : 100 cartes en 5 niveaux de 20 (premiers pas, deux mains, se déplacer, accords et
+  arpèges, avancé) avec un objectif et un conseil par carte, la progression par niveau et la carte à faire
+  ensuite. Exercices avec les doigtés standards (positions à cinq doigts, touches noires, croches et silences,
+  passage du pouce, gammes de Do, Sol, Ré, Fa et La mineur, gamme chromatique, renversements, accords mineurs,
+  valse, blues, basse d'Alberti, octaves, Hanon) et œuvres du domaine public en versions simplifiées
+  (comptines, Ode à la joie, Douce nuit, Amazing Grace, Grieg, Bach, Satie, Beethoven…).
 - **Doigtés** : le doigt à utiliser (1 pouce … 5 auriculaire) s'affiche sur les notes et sur la touche à jouer.
 - **Mode écoute** : l'app joue tout le morceau seule (notes qui tombent, touches qui s'allument),
   pour l'entendre et le voir avant de s'y mettre.
