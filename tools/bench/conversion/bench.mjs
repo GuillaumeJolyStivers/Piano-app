@@ -362,6 +362,17 @@ for (const S of SONGS) {
         row['corr_' + d] = c;
         if (d === 'medium' && process.env.CAUSES) txt += `\n          causes : ${causes(sc, a.melodySrc ?? a.raw)}`;
         if (d === 'medium' && process.env.EXTRADBG) {
+          // durée des notes brutes de la mélodie comparée à la référence (l'IA coupe-t-elle les notes tenues ?)
+          const src = (a.melodySrc ?? a.raw).map(back);
+          const ratios = [];
+          for (const r of sc.ref3) { const n = src.find((x) => Math.abs(x.time - r.time) < 0.08 && x.midi % 12 === r.midi % 12); if (n && r.dur > bt) ratios.push(n.dur / r.dur); }
+          ratios.sort((x, y) => x - y);
+          // retouches au sortir du sélecteur (avant l'arrangeur) : d'où viennent les notes en trop ?
+          { const ex = M.extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, 2, !!a.melodySrc).map(back);
+            const est = ex.filter((n) => n.time >= 3 && n.time < S.end && sc.ref3.some((r) => n.time >= r.time - 2 * bt && n.time <= r.time + r.dur + 2 * bt));
+            const c0 = corrections(sc.ref3, est, bt * 0.3, bt * 1.05);
+            txt += `\n          au sortir du sélecteur : retouches ${Math.round(c0.total / sc.span)}/min (hauteur ${c0.hauteur} · décalage ${c0.decalage} · ajout ${c0.ajout} · suppression ${c0.suppression})`; }
+          if (ratios.length) txt += `\n          notes tenues (> 1 temps) : durée entendue / durée réelle, médiane ${ratios[ratios.length >> 1].toFixed(2)}, quart bas ${ratios[ratios.length >> 2].toFixed(2)} (${ratios.length} notes)`;
           // notes en trop : pendant une note tenue de la référence (même nom ou autre), ou dans un silence
           const k = { 'répétition d\'une note tenue': 0, 'autre note pendant une note tenue': 0, 'dans un silence de la mélodie': 0, 'à côté d\'une note de la référence': 0 };
           const len = {};
@@ -371,6 +382,14 @@ for (const S of SONGS) {
             const key = near ? 'à côté d\'une note de la référence' : hold ? (hold.midi % 12 === e.midi % 12 ? 'répétition d\'une note tenue' : 'autre note pendant une note tenue') : 'dans un silence de la mélodie';
             k[key]++;
             const q = Math.round(e.dur / bt * 4) / 4; len[q] = (len[q] || 0) + 1;
+          }
+          if (process.env.EXTRADBG === '2') {
+            const src2 = (a.melodySrc ?? a.raw).map(back);
+            for (const e of sc.c.extra.slice(0, 8)) {
+              const hold = sc.ref3.find((r) => r.time < e.time - 0.3 * bt && r.time + r.dur > e.time);
+              const near = src2.filter((n) => hold && n.time >= hold.time - 0.06 && n.time <= e.time + 0.06).map((n) => `${n.midi}@${n.time.toFixed(2)}+${n.dur.toFixed(2)} a${(n.amp ?? 0).toFixed(2)} o${(n.onset ?? 0).toFixed(2)}`);
+              txt += `\n            en trop ${e.midi}@${e.time.toFixed(2)} | réf tenue ${hold ? `${hold.midi}@${hold.time.toFixed(2)}+${hold.dur.toFixed(2)}` : '—'} | notes vues : ${near.join(' ')}`;
+            }
           }
           txt += `\n          notes en trop (${sc.c.extra.length}) : ${Object.entries(k).map(([x, v]) => `${x} ${v}`).join(' · ')} | durées (temps) ${JSON.stringify(len)}`;
         }

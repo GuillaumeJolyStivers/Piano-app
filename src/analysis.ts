@@ -727,7 +727,7 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
  * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
  * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
  */
-export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 0.95, rep: 0 };
+export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 0.95, rep: 0, under: 0, minHold: 0 };
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
 export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
@@ -806,13 +806,17 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
             if (sounding > beat * 0.25 && (opt.amp ?? 1) < p.lastAmp * MEL.holdAmp) s -= MEL.hold;
             // même note rejouée alors qu'elle sonne encore : souvent l'accompagnement ou un écho de l'IA
             if (sounding > beat * 0.25 && opt.midi === p.last) s -= MEL.rep;
+            // note qui attaque sous la note de mélodie qui sonne encore : l'accompagnement (accord sur
+            // les temps faibles d'une valse, arpège sous une note tenue), même s'il est plus fort
+            if (sounding > beat * 0.25 && p.last !== null && opt.midi < p.last) s -= MEL.under;
           }
         }
         if (!best || s > best.score)
           best = {
             score: s,
             last: opt ? opt.midi : p.last,
-            lastEnd: opt ? opt.time + opt.dur : p.lastEnd,
+            // fin présumée : une note de piano qui s'éteint est souvent entendue plus courte qu'écrite
+            lastEnd: opt ? Math.max(opt.time + opt.dur, opt.time + MEL.minHold * beat) : p.lastEnd,
             lastAmp: opt ? opt.amp ?? 1 : p.lastAmp,
             from: pi,
             pick: opt,
