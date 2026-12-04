@@ -87,6 +87,12 @@ for (const S of SONGS) {
     if (mode === 'B') { if (!fs.existsSync(`${dir}/audio/${S.audio}.sep.json`)) continue; const sep = JSON.parse(fs.readFileSync(`${dir}/audio/${S.audio}.sep.json`)); raw = M.notesFromModel(sep.frames, sep.onsets, 0.5); stems = M.stemNotes(sep, 0.5);
       const vt = `${dir}/audio/${S.audio}.voicetrack.f32`;
       if (!process.env.NOVOICE && fs.existsSync(vt)) { const b = fs.readFileSync(vt); const a = new Float32Array(b.buffer, b.byteOffset, b.length / 4); const n = a.length / 3; stems.voice = M.voiceNotes({ pitch: a.slice(0, n), confidence: a.slice(n, 2 * n), loudness: a.slice(2 * n) }); } }
+    else if (mode === 'P') {
+      // reprise piano de Pop2Piano (data-prep/pop2piano.py) ; P2P=composer1…composer21
+      const f = `${dir}/audio/${S.audio}.p2p-${process.env.P2P ?? 'composer1'}.json`;
+      if (!fs.existsSync(f)) continue;
+      raw = JSON.parse(fs.readFileSync(f)).notes.map((n) => ({ midi: n.pitch, time: n.start, dur: Math.max(0.03, n.end - n.start), amp: n.vel / 127, onset: 0.9 }));
+    }
     else if (mode === 'M') {
       // MuScriptor (data-prep/muscriptor.py) à la place de Basic Pitch ; MSC=small|medium
       const f = `${dir}/audio/${S.audio}.msc-${process.env.MSC ?? 'small'}.json`;
@@ -97,7 +103,7 @@ for (const S of SONGS) {
     // calage MIDI → audio : décalage global, puis affiné par fenêtres de 20 s ; en mode M, calage fait sur
     // Basic Pitch (comme le mode A) pour comparer les transcriptions sur le même calage
     const bpf = `${dir}/audio/${S.audio}.bp.json`;
-    const ar = mode === 'M' && fs.existsSync(bpf) ? (() => { const bp = JSON.parse(fs.readFileSync(bpf)); return M.notesFromModel(bp.frames, bp.onsets, 0.5); })() : raw;
+    const ar = (mode === 'M' || mode === 'P') && fs.existsSync(bpf) ? (() => { const bp = JSON.parse(fs.readFileSync(bpf)); return M.notesFromModel(bp.frames, bp.onsets, 0.5); })() : raw;
     // écart de vitesse possible entre le MIDI et l'enregistrement : on cherche aussi l'échelle
     let scale = 1, g = 0, bestM = -1;
     if (S.midiBars) {
@@ -156,7 +162,17 @@ for (const S of SONGS) {
       if (bt.downLogits) downbeat = Float32Array.from(bt.downLogits);
     }
     if (process.env.TTRACE) M.TEMPO.trace = [];
-    const a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat });
+    let a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat });
+    if (mode === 'P' && process.env.P2PTOP) {
+      // mélodie = voix du dessus de la reprise (la note la plus aiguë de chaque attaque)
+      const sky = [];
+      for (const n of [...a.raw].sort((x, y) => x.time - y.time || y.midi - x.midi)) {
+        const l = sky.at(-1);
+        if (l && Math.abs(l.time - n.time) < 0.03) continue;
+        sky.push(n);
+      }
+      a = { ...a, melodySrc: sky };
+    }
     if (process.env.TTRACE) { console.log(`   ${S.id} tempos candidats :`); for (const r of [...M.TEMPO.trace].sort((x, y) => y.score - x.score).slice(0, 6)) console.log('     ' + Object.entries(r).map(([k, v]) => `${k} ${Number(v).toFixed(3)}`).join(' | ')); M.TEMPO.trace = null; }
     const beat = 60 / a.bpm;
     const toA = a.toAudio ?? ((t) => t);
@@ -278,6 +294,57 @@ for (const S of SONGS) {
     if (melA.length && stems?.voice?.length) { const vv = stems.voice.filter((n) => n.time < S.end); const vo = onsetF1(melA, vv, 0.1, true); const va = timeAgreement(melA, vv, 3, S.end); row.voiceOn = vo.f1; txt += ` | voix brute : dans le temps ${pct(va.accord)}, débuts F1 ${pct(vo.f1)}`; }
     if (bassA.length) { const bt = timeAgreement(bassA, L, 3, S.end); row.bass = bt.accord; txt += ` | basse ${pct(bt.accord)}`; }
     txt += `\n        échelle ${scale}, calage ${g.toFixed(2)} s, dérive ${(Math.min(...offs) - g).toFixed(2)}..${(Math.max(...offs) - g).toFixed(2)} s | confusions : ${Object.entries(conf).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + '×' + v).join(' ')}`;
+    // retouches nécessaires pour retrouver la mélodie de référence à partir d'un arrangement
+    const scoreArr = (ar) => {
+      const Rd = ar.notes.filter((n) => n.hand === 'R').map(back).map((n) => ({ ...n, midi: n.midi - ar.transpose }));
+      const mt = timeAgreement(melA, Rd, 3, S.end), mo = onsetF1(melA, Rd, 0.15, true);
+      const span = (S.end - 3) / 60, bt = 60 / a.bpm;
+      const ref3 = melA.filter((n) => n.time >= 3);
+      const phr = [];
+      for (const n of [...ref3].sort((x, y) => x.time - y.time)) {
+        const l = phr.at(-1);
+        if (l && n.time - l[1] < 2 * bt) l[1] = Math.max(l[1], n.time + n.dur); else phr.push([n.time, n.time + n.dur]);
+      }
+      const inPhrase = (t) => phr.some(([a2, b2]) => t >= a2 - 0.5 * bt && t <= b2 + 0.5 * bt);
+      const est3 = Rd.filter((n) => n.time >= 3 && n.time < S.end && inPhrase(n.time));
+      const c = corrections(ref3, est3, bt * 0.3, bt * 1.05);
+      return { Rd, mt, mo, ref3, c, perMin: Math.round(c.total / span), span };
+    };
+    // causes des retouches : intervalle des hauteurs fausses, notes à ajouter entendues ou non
+    const causes = (sc, src) => {
+      const iv = { voisine: 0, tierce: 0, 'quarte/quinte': 0, triton: 0 };
+      for (const [rm, em] of sc.c.pairs) { let d = (((em - rm) % 12) + 12) % 12; d = Math.min(d, 12 - d); iv[d <= 2 ? 'voisine' : d <= 4 ? 'tierce' : d === 5 ? 'quarte/quinte' : 'triton']++; }
+      const S2 = src.map(back);
+      let heard = 0, unheard = 0;
+      const got = new Set(sc.Rd.map((n) => Math.round(n.time * 10)));
+      for (const r of sc.ref3) {
+        if (sc.Rd.some((e) => Math.abs(e.time - r.time) <= 0.3 * 60 / a.bpm)) continue;
+        if (S2.some((n) => Math.abs(n.time - r.time) < 0.1 && n.midi % 12 === r.midi % 12)) heard++; else unheard++;
+      }
+      const pm = (x) => (x / sc.span).toFixed(0);
+      return `hauteur ${pm(sc.c.hauteur)}/min (${Object.entries(iv).map(([k, v]) => `${k} ${v}`).join(', ')}) · décalage ${pm(sc.c.decalage)} · à ajouter ${pm(sc.c.ajout)} (sans attaque proche : entendues ${heard}, non entendues ${unheard}) · à supprimer ${pm(sc.c.suppression)}`;
+    };
+    if (process.env.PLAY && melA.length && process.env.ORACLE) {
+      // oracles (niveau moyen) : A = mélodie de référence donnée à l'arrangeur ; B = meilleur choix possible
+      // parmi les notes que voit le sélecteur (celles qui correspondent à la référence)
+      const src = a.melodySrc ?? a.raw;
+      const toM = a.toMusic ?? ((t) => t);
+      const refM = melA.map((n) => { const t = toM(n.time); return { ...n, time: t, dur: Math.max(0.05, toM(n.time + n.dur) - t), amp: 1 }; });
+      // pour chaque note de référence, la note candidate de même nom (octave libre) la plus proche, ramenée
+      // à l'octave de la référence (les retouches ignorent l'octave)
+      const best = (cands, tm) => melA.flatMap((r) => {
+        let b = null, bd = 0.1;
+        for (const n of cands) { const d = Math.abs(tm(n.time) - r.time); if (d < bd && n.midi % 12 === r.midi % 12) { bd = d; b = n; } }
+        return b ? [{ ...b, midi: r.midi }] : [];
+      });
+      const pickB = best(src, (t) => back({ time: t, dur: 0 }).time);
+      const pickC = best(raw, (t) => t).map((n) => { const t = toM(n.time); return { ...n, time: t, dur: Math.max(0.05, toM(n.time + n.dur) - t) }; });
+      for (const [nm, ms] of [['A mélodie parfaite', refM], ['B meilleur choix (notes nettoyées)', pickB], ['C meilleur choix (notes brutes)', pickC]]) {
+        const sc = scoreArr(M.arrangeSong({ ...a, melodySrc: ms, trusted: true }, { difficulty: 'medium', easyKey: true }));
+        txt += `\n        oracle ${nm} (${ms.length} notes) : mélodie ${pct(sc.mt.accord)} / débuts ${pct(sc.mo.f1)} || retouches ${sc.perMin}/min — ${causes(sc, src)}`;
+        row['oracle' + nm[0]] = sc.perMin;
+      }
+    }
     if (process.env.PLAY) for (const d of ['easy', 'medium', 'full']) {
       const ar = M.arrangeSong(a, { difficulty: d, easyKey: true });
       if (process.env.REPDBG && d === 'medium' && M.REP.last) { const L = M.REP.last; txt += `\n        répétitions : ${L.bars} mesures, classes ${JSON.stringify(L.classes)} | meilleurs décalages ${[...L.bestByLag].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([l, v]) => l + ':' + v).join(' ')}`; }
@@ -285,24 +352,15 @@ for (const S of SONGS) {
         ${d.padEnd(6)} ${M.playabilityText(ar.notes, a.bpm, a.offset)}`;
       if (melA.length) {
         // transposition « tonalité facile » retirée pour comparer à la référence
-        const Rd = ar.notes.filter((n) => n.hand === 'R').map(back).map((n) => ({ ...n, midi: n.midi - ar.transpose }));
-        const mt = timeAgreement(melA, Rd, 3, S.end), mo = onsetF1(melA, Rd, 0.15, true);
+        const sc = scoreArr(ar);
+        const { Rd, mt, mo, ref3, c, span } = sc;
         row['mel_' + d] = mt.accord; row['melOn_' + d] = mo.f1;
         txt += ` || mélodie ${pct(mt.accord)} / débuts ${pct(mo.f1)}`;
-        // retouches pour retrouver la mélodie de référence (par minute de musique)
-        const span = (S.end - 3) / 60, bt = 60 / a.bpm;
-        const ref3 = melA.filter((n) => n.time >= 3);
-        // phrases de la référence (silences de moins de 2 temps comblés) : hors phrases (intro, pont
-        // instrumental), les notes jouées par l'app ne sont pas des erreurs
-        const phr = [];
-        for (const n of [...ref3].sort((x, y) => x.time - y.time)) {
-          const l = phr.at(-1);
-          if (l && n.time - l[1] < 2 * bt) l[1] = Math.max(l[1], n.time + n.dur); else phr.push([n.time, n.time + n.dur]);
-        }
-        const inPhrase = (t) => phr.some(([a2, b2]) => t >= a2 - 0.5 * bt && t <= b2 + 0.5 * bt);
-        const est3 = Rd.filter((n) => n.time >= 3 && n.time < S.end && inPhrase(n.time));
-        const c = corrections(ref3, est3, bt * 0.3, bt * 1.05);
+        // retouches pour retrouver la mélodie de référence (par minute de musique) ; hors des phrases de la
+        // référence (intro, pont instrumental), les notes jouées par l'app ne sont pas des erreurs
+        const bt = 60 / a.bpm;
         row['corr_' + d] = c;
+        if (d === 'medium' && process.env.CAUSES) txt += `\n          causes : ${causes(sc, a.melodySrc ?? a.raw)}`;
         if (process.env.PITCHDBG && d === 'medium') {
           // mauvaises hauteurs : écart (demi-tons, classe) et appartenance à la gamme du morceau
           const scale = new Set(M.scaleOf ? [...M.scaleOf(a.key)].map((x) => (x + 120) % 12) : []);
