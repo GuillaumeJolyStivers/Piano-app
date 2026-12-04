@@ -10,6 +10,8 @@ export const FEATURE_NAMES = [
   'écart sous la plus aiguë', 'notes simultanées', 'haut du groupe', 'bas du groupe', 'tierce au-dessus',
   'tierce au-dessous', 'octave au-dessus', 'octave au-dessous', 'saut depuis la précédente', 'saut vers la suivante',
   'phase cos', 'phase sin', 'écart à la ligne haute locale', 'densité locale', 'rang local', 'suite d\'un fragment',
+  'durée / médiane locale', 'attaques serrées', 'rang de volume', 'pas le plus proche avant', 'pas le plus proche après',
+  'volume / médiane du groupe',
 ] as const;
 
 /** Une ligne de caractéristiques par note (même ordre que `notes`) ; `beat` en secondes, temps 0 sur un temps */
@@ -84,7 +86,7 @@ export function melodyFeatures(notes: RawNote[], beat: number, offset = 0): numb
       next,
       Math.cos((2 * Math.PI * (t0 - offset)) / beat),
       Math.sin((2 * Math.PI * (t0 - offset)) / beat),
-      0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
   }
   // ligne haute locale, densité, rang (fenêtres ± 4 s, ± 2 temps, ± 1 temps)
@@ -107,6 +109,32 @@ export function melodyFeatures(notes: RawNote[], beat: number, offset = 0): numb
     f[19] = Math.min(16, dens) / 16;
     f[20] = win > 1 ? lower / (win - 1) : 1;
     f[21] = frag;
+    // arpèges rapides et accompagnement : notes courtes, attaques serrées, souvent moins fortes que la
+    // note tenue de la mélodie ; la mélodie avance par petits pas depuis une note voisine
+    const durs: number[] = [];
+    let tight = 0;
+    let stepB = 24;
+    let stepA = 24;
+    for (let q = k - 1; q >= 0 && x.time - S[q].time < 2 * beat; q--) {
+      durs.push(S[q].dur);
+      if (x.time - S[q].time < 0.3 * beat && x.time - S[q].time > 0.03) tight++;
+      if (x.time - S[q].time > 0.03 && x.time - S[q].time < beat) stepB = Math.min(stepB, Math.abs(S[q].midi - x.midi));
+    }
+    for (let q = k + 1; q < n && S[q].time - x.time < 2 * beat; q++) {
+      durs.push(S[q].dur);
+      if (S[q].time - x.time < 0.3 * beat && S[q].time - x.time > 0.03) tight++;
+      if (S[q].time - x.time > 0.03 && S[q].time - x.time < beat) stepA = Math.min(stepA, Math.abs(S[q].midi - x.midi));
+    }
+    durs.sort((a, b) => a - b);
+    const medDur = durs.length ? durs[durs.length >> 1] : x.dur;
+    const gr = groups[group[k]];
+    const amps = gr.map((m) => S[m].amp ?? 1).sort((a, b) => a - b);
+    f[22] = Math.min(4, x.dur / Math.max(0.03, medDur)) / 4;
+    f[23] = Math.min(6, tight) / 6;
+    f[24] = gr.filter((m) => (S[m].amp ?? 1) > (x.amp ?? 1)).length / Math.max(1, gr.length - 1);
+    f[25] = Math.min(12, stepB) / 12;
+    f[26] = Math.min(12, stepA) / 12;
+    f[27] = Math.min(3, (x.amp ?? 1) / Math.max(1e-6, amps[amps.length >> 1])) / 3;
   }
   return out;
 }

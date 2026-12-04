@@ -3,7 +3,9 @@
 melfeat.mjs et l'exporte en JSON pour l'app (src/melody-model.json, lu par melody-features.ts).
 
 Validation croisée par morceau (aucun morceau à la fois en entraînement et en test).
-Usage : python3 train_melody.py <données.jsonl> <sortie.json> [--hidden 16]
+Usage : python3 train_melody.py <données.jsonl>[,autre.jsonl] <sortie.json> [--hidden 16] [--test banc.jsonl]
+--test : AUC morceau par morceau sur des données jamais vues (par exemple Chinese Tea), pour mesurer
+le transfert.
 """
 import argparse
 import json
@@ -19,9 +21,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument('data')
 ap.add_argument('out')
 ap.add_argument('--hidden', type=int, default=16)
+ap.add_argument('--test')
 a = ap.parse_args()
 
-rows = [json.loads(l) for l in open(a.data)]
+rows = [json.loads(l) for f in a.data.split(',') for l in open(f)]
 X = np.array([r['f'] for r in rows], np.float64)
 y = np.array([r['y'] for r in rows])
 g = np.array([r['s'] for r in rows])
@@ -49,5 +52,13 @@ model = {
     'W2': [round(float(v), 6) for v in m.coefs_[1][:, 0]],
     'b2': round(float(m.intercepts_[1][0]), 6),
 }
+if a.test:
+    trows = [json.loads(l) for l in open(a.test)]
+    Xt = np.array([r['f'] for r in trows], np.float64)
+    yt = np.array([r['y'] for r in trows])
+    gt = np.array([r['s'] for r in trows])
+    for s in sorted(set(gt)):
+        k = gt == s
+        print(f'  test {s} : AUC {roc_auc_score(yt[k], m.predict_proba(sc.transform(Xt[k]))[:, 1]):.3f} ({k.sum()} notes, {yt[k].mean() * 100:.0f} % mélodie)')
 json.dump(model, open(a.out, 'w'))
 print('modèle écrit :', a.out)
