@@ -727,11 +727,13 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
  * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
  * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
  */
-export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 1.3, rep: 0, under: 0, minHold: 0 };
+export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 1.3, rep: 0, under: 0, minHold: 0, pulse: 1 };
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
-export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
-  const beat = 60 / bpm;
+export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false, pulse = 1): RawNote[] {
+  // durée de référence des seuils (note qui sonne encore, saut après un silence, bonus de durée) : la
+  // pulsation ; en mesure composée le « temps » de l'app est la croche, la pulsation en vaut trois
+  const beat = (60 / bpm) * (MEL.pulse ? pulse : 1);
   const origOf = new Map<RawNote, RawNote>();
   const q = src
     .filter((n) => n.midi >= (fromStem ? 45 : 52))
@@ -865,16 +867,18 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   // découpage d'une mesure en parties (main gauche) : 4 = 2+2, 3 = 3, 6 = 3+3, 5 = 3+2, 7 = 4+3
   const parts = B % 2 === 0 ? (B >= 6 ? [B / 2, B / 2] : B === 2 ? [2] : [2, 2]) : B === 3 ? [3] : [Math.ceil(B / 2), Math.floor(B / 2)];
   const shift = opts.easyKey ? easyShift(a.key) : 0;
+  const pulse = B % 3 === 0 && B >= 6 ? 3 : 1; // 6/8, 9/8, 12/8 : pulsation = 3 croches
   const div = difficulty === 'full' ? 4 : 2; // mélodie calée sur les croches (doubles en complet)
 
   // --- main droite : mélodie
-  let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc, !!a.trusted && !!a.melodySrc);
+  let mel = extractMelody(a.melodySrc ?? a.raw, a.bpm, a.offset, div, !!a.melodySrc, !!a.trusted && !!a.melodySrc, pulse);
   // quand le chant se tait, on reprend la mélodie des instruments (pas pour un MIDI : l'accompagnement joue)
-  if (a.melodySrc && !a.trusted) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false), a, bar);
-  // rythme simplifié (anticipations ramenées sur le temps ; en facile, une note par temps)
+  if (a.melodySrc && !a.trusted) mel = fillFromMix(mel, extractMelody(a.raw, a.bpm, a.offset, div, false, false, pulse), a, bar);
+  // rythme simplifié (anticipations ramenées sur le temps ; en facile, une note par temps — par
+  // pulsation en mesure composée : la noire pointée, pas la croche)
   let right: Note[] = simplifyRhythm(
     mel.map((n) => ({ midi: n.midi + shift, time: n.time, dur: n.dur, hand: 'R' as Hand })),
-    beat,
+    beat * pulse,
     a.offset,
     difficulty,
   );

@@ -71,7 +71,10 @@ for (const S of SONGS) {
   const line = (ns, top) => { ns.sort((a, b) => a.time - b.time); const out = []; for (const n of ns) { const p = out.at(-1); if (p && Math.abs(p.time - n.time) < 0.02) { if (top ? n.midi > p.midi : n.midi < p.midi) out[out.length - 1] = n; } else out.push(n); } return out; };
   const ppq = midi.header.ppq;
   const lastTick = Math.max(...midi.tracks.flatMap((t) => t.notes.map((n) => n.ticks)));
-  const mBeats0 = []; for (let k = 0; k * ppq <= lastTick; k++) mBeats0.push(midi.header.ticksToSeconds(k * ppq));
+  // temps de référence : l'unité du dénominateur (noire en 4/4 et 3/4, croche en 6/8 : l'app compte
+  // aussi les croches en mesure composée)
+  const unit = (ppq * 4) / (midi.header.timeSignatures[0]?.timeSignature?.[1] ?? 4);
+  const mBeats0 = []; for (let k = 0; k * unit <= lastTick; k++) mBeats0.push(midi.header.ticksToSeconds(k * unit));
   const ts = midi.header.timeSignatures[0]?.timeSignature?.[0] ?? 4;
   // position du 1er temps : d'après la batterie (grosse caisse, cymbale) et la basse, pas les barres
   // de mesure du fichier (certains commencent par une mesure incomplète)
