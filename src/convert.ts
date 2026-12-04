@@ -103,12 +103,17 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   const mix = await transcribe(monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.78, 'Détection des notes (tous les instruments sauf la batterie)'));
   const vocals = await transcribe(monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.78, 0.86, 'Détection de la mélodie chantée'));
   const bass = await transcribe(monoTo22k(stems.bass, SEPARATION_RATE), listen(0.86, 0.91, 'Détection de la ligne de basse'));
-  // suivi de la voix (SwiftF0) : la mélodie chantée, plus complète qu'avec Basic Pitch
-  const { trackVoice, voiceNotes } = await import('./voice');
-  const track = await trackVoice(monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
-    onProgress('Suivi de la voix (mélodie chantée)…', 0.91 + p * 0.02),
-  );
-  const voice = track ? voiceNotes(track) : undefined;
+  // mélodie chantée : GAME (notes chantées directement, plus complètes) ; à défaut, suivi de la voix
+  // SwiftF0 puis découpage en notes
+  const { runGame } = await import('./game-voice');
+  let voice = (await runGame(stems.vocals, (p) => onProgress('Transcription du chant (GAME)…', 0.91 + p * 0.02))) ?? undefined;
+  if (!voice) {
+    const { trackVoice, voiceNotes } = await import('./voice');
+    const track = await trackVoice(monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
+      onProgress('Suivi de la voix (mélodie chantée)…', 0.91 + p * 0.02),
+    );
+    voice = track ? voiceNotes(track) : undefined;
+  }
   const nets = await netsOf(monoAt(decoded, SAMPLE_RATE), onProgress, 0.93, 0.98);
   onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.97);
   const result = reanalyze(
