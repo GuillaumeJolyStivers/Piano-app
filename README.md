@@ -172,6 +172,9 @@ npm run dev
   navigateur (WebCodecs).
 - Partitions libres : [Mutopia Project](https://www.mutopiaproject.org/) et ses contributeurs (domaine public,
   CC BY, CC BY-SA ; crédit de chaque pièce affiché avec le morceau).
+- Isolation fine du chant (mode séparation, avec carte graphique) : Kim_Vocal_2 de KimberleyJensen, distribué avec
+  [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (Anjok07, aufr33 ; licence MIT), copie
+  ONNX [aaatmy/uvr-mdx-net-onnx](https://huggingface.co/aaatmy/uvr-mdx-net-onnx).
 - Transcription du chant en notes (mode séparation) : [GAME](https://github.com/openvpi/GAME) d'OpenVPI
   (code MIT ; poids de la version 1.0.0 « small » sous licence CC BY-NC-SA 4.0, usage non commercial), copie
   ONNX [bdsqlsz/GAME-1.0-small-ONNX](https://huggingface.co/bdsqlsz/GAME-1.0-small-ONNX).
