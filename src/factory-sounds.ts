@@ -22,6 +22,7 @@ const ELEC = 'Électro : basses, leads, plucks';
 const PADS = 'Nappes et ambiances';
 const RETRO = 'Ordinateurs et consoles 80-90';
 const FX = 'Effets sonores';
+const KICKS = 'Électro : kicks et percussions';
 
 export const FACTORY: FactorySound[] = [
   // --- Claviers
@@ -63,6 +64,23 @@ export const FACTORY: FactorySound[] = [
   { key: 'trancepluck', label: 'Pluck trance', group: ELEC, gm: 81, patch: { wave1: 'sawtooth', unison: 5, spread: 18, cutoff: 0.25, reso: 3, fenv: 0.9, fdecay: 0.15, attack: 0.001, decay: 0.3, sustain: 0, release: 0.2, echo: 0.35, reverb: 0.6, volume: 1.1 } },
   { key: 'chiplead', label: 'Lead chiptune', group: ELEC, gm: 80, patch: { wave1: 'pulse25', bits: 8, cutoff: 1, attack: 0.002, decay: 0.2, sustain: 0.8, release: 0.05, vibDepth: 0.25, vibRate: 6, vibDelay: 0.25, reverb: 0.15, volume: 1.4 } },
   { key: 'synclead', label: 'Lead sync (mordant)', group: ELEC, gm: 81, patch: { level1: 0, wt: 'sync', wtPos: 0, wtEnv: 0.8, wtEnvTime: 0.5, unison: 3, spread: 10, cutoff: 0.9, attack: 0.005, decay: 0.3, sustain: 0.9, release: 0.2, echo: 0.2, reverb: 0.4, volume: 1.55 } },
+  { key: 'hslead', label: 'Lead hardstyle (screech)', group: ELEC, gm: 81, patch: { level1: 0, wt: 'sync', wtPos: 0.3, wtLfo: 0.5, wtLfoRate: 6, unison: 5, spread: 25, cutoff: 0.85, reso: 3, attack: 0.005, decay: 0.3, sustain: 0.9, release: 0.2, chorus: 0.4, reverb: 0.5, volume: 1.4 } },
+  { key: 'revbass', label: 'Basse reverse (hardstyle)', group: ELEC, gm: 39, patch: { level1: 0, wt: 'analog', wtPos: 0.8, wtWarp: 'fold', wtWarpAmt: 0.5, sub: 0.4, cutoff: 0.45, reso: 2, attack: 0.12, decay: 0.05, sustain: 1, release: 0.03, reverb: 0.1, volume: 1.25 } },
+  { key: 'psybass', label: 'Basse psytrance (roulante)', group: ELEC, gm: 39, patch: { wave1: 'sawtooth', cutoff: 0.18, reso: 6, fenv: 0.7, fdecay: 0.08, attack: 0.001, decay: 0.12, sustain: 0, release: 0.05, reverb: 0, volume: 1.95 } },
+  { key: 'neuro', label: 'Basse neuro (drum & bass)', group: ELEC, gm: 39, patch: { level1: 0, wt: 'growl', wtPos: 0.5, wtLfo: 0.8, wtLfoRate: 8, wtWarp: 'fold', wtWarpAmt: 0.4, sub: 0.4, cutoff: 0.6, reso: 4, attack: 0.003, decay: 0.2, sustain: 1, release: 0.1, reverb: 0.05, volume: 1.55 } },
+  { key: 'futurepluck', label: 'Pluck future bass', group: ELEC, gm: 81, patch: { wave1: 'sawtooth', unison: 7, spread: 30, wave2: 'sawtooth', oct2: 1, detune2: 0, mix2: 0.3, cutoff: 0.3, reso: 2, fenv: 0.8, fdecay: 0.25, attack: 0.002, decay: 0.5, sustain: 0.2, release: 0.3, chorus: 0.7, reverb: 0.6, volume: 1.1 } },
+  { key: 'ravestab', label: 'Stab rave (orgue M1)', group: ELEC, gm: 17, patch: { level1: 0, wt: 'organ', wtPos: 0.35, cutoff: 0.8, attack: 0.002, decay: 0.35, sustain: 0.1, release: 0.15, chorus: 0.5, reverb: 0.4, volume: 2.3 } },
+  // --- Électro : kicks et percussions (la touche jouée donne la hauteur du kick)
+  { key: 'zaagkick', label: 'Kick zaag (hardstyle)', group: KICKS, gm: 118, patch: { level1: 0, wt: 'analog', wtPos: 0.9, wtWarp: 'fold', wtWarpAmt: 0.7, sub: 0.5, drop: 36, dropTime: 0.04, cutoff: 0.55, reso: 3, attack: 0.001, decay: 0.5, sustain: 0.25, release: 0.12, reverb: 0.1, volume: 3 } },
+  { key: 'kick808', label: 'Kick 808 (grave tenu)', group: KICKS, gm: 118, patch: { wave1: 'sine', drop: 24, dropTime: 0.05, cutoff: 1, attack: 0.001, decay: 1.5, sustain: 0, release: 0.3, reverb: 0, volume: 1.35 } },
+  { key: 'gabber', label: 'Kick gabber (saturé)', group: KICKS, gm: 118, patch: { wave1: 'square', drop: 36, dropTime: 0.05, bits: 5, cutoff: 0.45, reso: 4, attack: 0.001, decay: 0.35, sustain: 0.15, release: 0.08, reverb: 0.05, volume: 1.95 } },
+  { key: 'technokick', label: 'Kick techno', group: KICKS, gm: 118, patch: { wave1: 'sine', wave2: 'triangle', oct2: 0, detune2: 0, mix2: 0.2, drop: 30, dropTime: 0.03, cutoff: 1, attack: 0.001, decay: 0.3, sustain: 0, release: 0.1, reverb: 0.05, volume: 2.75 } },
+  { key: 'donk', label: 'Donk (hard bounce)', group: KICKS, gm: 118, patch: { wave1: 'sine', fm: 1.5, fmRatio: 1.5, drop: 12, dropTime: 0.02, cutoff: 1, attack: 0.001, decay: 0.25, sustain: 0, release: 0.1, reverb: 0.15, volume: 2.65 } },
+  { key: 'clap', label: 'Clap électro', group: KICKS, gm: 118, patch: { wave1: 'sine', level1: 0.1, noise: 1, filter: 'bandpass', cutoff: 0.65, reso: 2, attack: 0.001, decay: 0.15, sustain: 0, release: 0.1, reverb: 0.4, volume: 2.75 } },
+  { key: 'esnare', label: 'Caisse claire électro', group: KICKS, gm: 118, patch: { wave1: 'triangle', level1: 0.5, noise: 0.9, drop: 12, dropTime: 0.03, cutoff: 0.75, attack: 0.001, decay: 0.18, sustain: 0, release: 0.1, reverb: 0.25, volume: 3.6 } },
+  { key: 'ehat', label: 'Charleston électro', group: KICKS, gm: 118, patch: { level1: 0, noise: 1, filter: 'highpass', cutoff: 0.92, reso: 1, attack: 0.001, decay: 0.05, sustain: 0, release: 0.04, reverb: 0.1, volume: 1.9 } },
+  { key: 'simmons', label: 'Tom électro (Simmons)', group: KICKS, gm: 118, patch: { wave1: 'sine', noise: 0.1, drop: 12, dropTime: 0.15, cutoff: 1, attack: 0.001, decay: 0.4, sustain: 0, release: 0.2, reverb: 0.3, volume: 2.75 } },
+  { key: 'riser', label: 'Montée (bruit blanc)', group: KICKS, gm: 122, patch: { level1: 0.2, noise: 1, filter: 'bandpass', cutoff: 0.55, reso: 2, attack: 2, decay: 0.5, sustain: 1, release: 0.6, reverb: 0.8, volume: 4 } },
   // --- Nappes et ambiances
   { key: 'crystal', label: 'Nappe cristal', group: PADS, gm: 98, patch: { level1: 0, wt: 'bell', wtPos: 0.3, wtLfo: 0.4, wtLfoRate: 0.2, unison: 3, spread: 10, cutoff: 1, attack: 0.6, decay: 1, sustain: 0.8, release: 2, chorus: 0.6, echo: 0.3, reverb: 1.5, volume: 0.8 } },
   { key: 'warmpad', label: 'Nappe chaude (analogique)', group: PADS, gm: 89, patch: { wave1: 'sawtooth', unison: 5, spread: 12, sub: 0.2, cutoff: 0.35, attack: 1, decay: 1, sustain: 1, release: 1.5, chorus: 0.8, reverb: 1, volume: 1.5 } },

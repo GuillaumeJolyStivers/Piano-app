@@ -27,7 +27,7 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   mini-carte des 88 touches qui montre où se trouve la zone jouée.
 - **Repérage avant de jouer** : trouver la note la plus grave puis la plus aiguë du morceau,
   avec des indications « plus à gauche / plus à droite ».
-- **83 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano
+- **99 sonorités**, rangées par familles : piano à queue (vrais enregistrements), piano
   électrique, clavecin, guitare acoustique et harpe (cordes pincées par l'algorithme de Karplus-Strong),
   boîte à musique, marimba, cordes d'orchestre, flûte, orgue, cuivres, basse, synthés lead et nappe.
   - **Synthwave & darkwave** : supersaw, cuivres synthé années 80, cordes synthé façon Juno (onde pulse
@@ -39,12 +39,14 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
     console), Game Boy,
     Amiga (échantillons 8 bits), AdLib / Sound Blaster (FM OPL2 à onde demi-sinus), FM 4 opérateurs
     façon PC-98 (cartes 26K / YM2203 et 86 / YM2608 OPNA).
-  - **Banque de sons** (51 sons construits avec le moteur de l'éditeur de sons, `src/factory-sounds.ts`),
+  - **Banque de sons** (67 sons construits avec le moteur de l'éditeur de sons, `src/factory-sounds.ts`),
     rangés dans les mêmes familles ou dans les leurs : piano électrique FM, Wurlitzer, clavinet, piano
     jouet, orgue jazz à tirettes, orgue d'église, accordéon ; vibraphone, glockenspiel, steel drum,
     kalimba, xylophone, cloches tubulaires ; flûte à bec, clarinette, hautbois, trompette, saxophone,
     violon, violoncelle, pizzicato ; chœurs « aah » et « ooh », voix talkbox ; basses acide, sub, FM,
-    wobble, reese, hoover, leads trance, chiptune et sync, pluck trance ; nappes cristal, chaude,
+    wobble, reese, hoover, reverse hardstyle, psytrance, neuro, leads trance, hardstyle (screech), chiptune et sync,
+    plucks trance et future bass, stab rave ; kicks zaag (hardstyle), gabber, 808, techno, donk, clap, caisse claire,
+    charleston, tom Simmons, montée de bruit blanc ; nappes cristal, chaude,
     glaciale, souffle, drone, balayage ; Atari 2600, Mega Drive, PC Engine, canal triangle NES, canal
     d'onde Game Boy, cordes SNES ; effets (gouttes, boing, ovni, pièce, sirène). Niveaux égalisés.
   Elles servent à l'accompagnement et, si on le souhaite, aux notes jouées (en baissant le volume du piano).
