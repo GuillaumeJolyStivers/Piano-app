@@ -24,6 +24,7 @@
               🎵 Convertir un MP3…
               <input id="audio-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac,.ogg" hidden />
             </label>
+            <button type="button" id="open-free" class="btn" title="Jouer librement, sans partition, avec le son de ton choix">🎹 Piano libre</button>
             <button type="button" id="create-song" class="btn">✏️ Créer un morceau</button>
             <button type="button" id="open-sounds" class="btn" title="Créer tes propres sonorités : synthé, puce rétro, cloches…">🎛 Créer un son</button>
             <label class="btn">
@@ -288,6 +289,28 @@
     </dialog>
 
     <!-- Éditeur de sons -->
+    <section id="free" class="screen">
+      <header class="game-bar free-bar">
+        <button id="free-back" class="btn small">← Retour</button>
+        <b class="free-title">🎹 Piano libre</b>
+        <label class="sound">Son <select id="free-sound"></select></label>
+        <label class="toggle" title="L'app joue aussi le son (inutile si ton piano fait déjà le son)"><input type="checkbox" id="free-appsound" checked /> 🔊 Son de l'app</label>
+        <span id="free-pedal" class="free-pedal" title="Pédale de sustain : celle du piano, ou la barre d'espace">Pédale</span>
+        <label class="toggle"><input type="checkbox" id="free-metro" /> Métronome</label>
+        <label class="sound"><input id="free-bpm" type="number" min="30" max="240" value="90" class="ed-num" /> BPM</label>
+        <button id="free-rec" class="btn small">⏺ Enregistrer</button>
+        <button id="free-edit" class="btn small primary hidden">✏️ Ouvrir dans l'éditeur</button>
+        <button id="free-clear" class="btn small" title="Effacer les notes qui montent">🧹</button>
+      </header>
+      <div class="free-info">
+        <span id="free-notes" class="free-notes"></span>
+        <b id="free-chord" class="free-chord"></b>
+      </div>
+      <div class="stage"><canvas id="free-canvas"></canvas></div>
+      <p class="muted small free-help">Joue sur ton piano, avec la souris ou les doigts sur le clavier, ou au clavier de l'ordinateur
+        (A W S E D F T G Y H U J K = Do à Do, Z / X : octave plus grave / plus aiguë). Barre d'espace : pédale.</p>
+    </section>
+
     <section id="sounds" class="screen">
       <header class="game-bar">
         <button id="snd-back" class="btn small">← Retour</button>

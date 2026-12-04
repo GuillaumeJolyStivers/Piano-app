@@ -87,6 +87,10 @@ Apprendre le piano comme dans un jeu de rythme : les notes tombent, on les joue 
   d'Alberti, valse, boum-tchac/stride, bossa nova, reggae). Les accords s'enchaînent en bougeant le moins
   possible ; leurs noms s'affichent en jeu ; la mélodie peut être jouée doucement comme guide.
   Accords reconnus : majeurs, mineurs, septièmes (7, m7, maj7) et sans tierce.
+- **Piano libre** (« 🎹 Piano libre ») : jouer sans partition, sur le piano, à la souris ou au doigt sur le clavier
+  affiché (88 touches), ou au clavier de l'ordinateur. Son au choix (toutes les sonorités, « Mes sons » compris),
+  touches allumées et notes qui montent en couleur, nom des notes et de l'accord joué, pédale de sustain (celle du
+  piano ou la barre d'espace), métronome, et **enregistrement** à ouvrir dans l'éditeur pour le retoucher et le garder.
 - **Partitions libres** (« 🎼 Partitions libres ») : 742 pièces avec piano du [Mutopia Project](https://www.mutopiaproject.org/)
   (domaine public ou Creative Commons), avec recherche par titre ou compositeur (équivalences français ↔ titres
   d'origine : menuet/minuet, valse/waltz…), filtres de formation (piano seul, chant et piano, quatre mains…), de

@@ -16,6 +16,7 @@ import { guessKeys, pickDevice, KEY_COUNTS, lowestFor } from './keyboards';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
 import { initMutopia, mutopiaCredit } from './mutopia';
+import { FreePlay } from './free';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -666,12 +667,41 @@ $('convert-form').addEventListener('submit', async (e) => {
 
 // ---------------- Jeu ----------------
 
-type Screen = 'library' | 'game' | 'editor' | 'sounds';
+type Screen = 'library' | 'game' | 'editor' | 'sounds' | 'free';
 let screenNow: Screen = 'library';
 function show(screen: Screen) {
   screenNow = screen;
-  for (const id of ['library', 'game', 'editor', 'sounds'] as const) $(id).classList.toggle('active', screen === id);
+  for (const id of ['library', 'game', 'editor', 'sounds', 'free'] as const) $(id).classList.toggle('active', screen === id);
 }
+
+// ---------------- Piano libre ----------------
+
+const freePlay = new FreePlay({
+  synth,
+  input,
+  out: appOut,
+  soundOptions: () => soundOptions(),
+  defaultSound: () => settings.sound,
+  restoreSound: () => synth.setSound(settings.sound),
+  openInEditor: (song) => {
+    freePlay.close();
+    openEditor(song);
+  },
+  onClose: () => {
+    freePlay.close();
+    show('library');
+  },
+  toast,
+});
+$('open-free').addEventListener('click', () => {
+  game?.destroy();
+  game = null;
+  void releaseModels();
+  show('free');
+  // avec un piano branché, c'est lui qui fait le son : celui de l'app est coupé au départ
+  $<HTMLInputElement>('free-appsound').checked = !input.status.devices.length;
+  freePlay.open();
+});
 
 // ---------------- Éditeur de sons ----------------
 

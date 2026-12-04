@@ -33,6 +33,13 @@ export class InputManager {
     return () => this.listeners.delete(fn);
   }
 
+  /** Contrôleurs du piano (64 : pédale de sustain, valeur 0..127) */
+  private controlListeners = new Set<(cc: number, value: number) => void>();
+  onControl(fn: (cc: number, value: number) => void): () => void {
+    this.controlListeners.add(fn);
+    return () => this.controlListeners.delete(fn);
+  }
+
   onStatus(fn: (s: InputStatus) => void): void {
     this.statusListeners.add(fn);
     fn(this.status);
@@ -137,6 +144,7 @@ export class InputManager {
       this.emit(note, true, vel);
     }
     else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this.emit(note, false, 0);
+    else if (cmd === 0xb0) for (const l of this.controlListeners) l(note, vel);
   }
 
   private initComputerKeyboard() {
