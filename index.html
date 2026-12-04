@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Piano Rythme</title>
+    <script>
+      // Isolation de la page (calculs des modèles sur plusieurs fils) : le service worker coi-sw.js ajoute
+      // les en-têtes nécessaires ; il ne prend la main qu'au chargement suivant, d'où un rechargement unique.
+      (function () {
+        if (window.crossOriginIsolated || !window.isSecureContext || !('serviceWorker' in navigator)) return;
+        var tried = false;
+        try { tried = sessionStorage.getItem('coi-reload') === '1'; } catch (e) {}
+        navigator.serviceWorker.register('coi-sw.js').then(function (reg) {
+          if (tried) return; // déjà rechargé une fois : on n'insiste pas (navigateur sans prise en charge)
+          var reload = function () { try { sessionStorage.setItem('coi-reload', '1'); } catch (e) {} location.reload(); };
+          if (navigator.serviceWorker.controller) reload();
+          else navigator.serviceWorker.addEventListener('controllerchange', reload);
+        }).catch(function () {});
+      })();
+    </script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>" />
   </head>
   <body>
