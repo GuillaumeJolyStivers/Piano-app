@@ -727,7 +727,7 @@ function quantizeTime(t: number, bpm: number, offset: number, div: number) {
  * de la note la plus aiguë du moment dans le mélange (la mélodie est le plus souvent au-dessus,
  * même quand l'accompagnement est plus fort), seuils (mélange / piste séparée).
  */
-export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28 };
+export const MEL = { ampW: 0.6, regW: 0.3, durW: 0.2, top: 0.5, thrMix: 0.5, thrStem: 0.28, hold: 0.3, holdAmp: 0.95, rep: 0 };
 
 /** Ligne mélodique continue : une note (ou aucune) par instant, en évitant les grands sauts. */
 export function extractMelody(src: RawNote[], bpm: number, offset: number, div: number, fromStem: boolean, keepAll = false): RawNote[] {
@@ -803,7 +803,9 @@ export function extractMelody(src: RawNote[], bpm: number, offset: number, div: 
             s -= Math.max(0, jump - 2) * 0.025 + (jump > 12 ? 0.35 : 0);
             // la note de mélodie précédente sonne encore : on ne la coupe pas pour une note plus faible
             const sounding = p.lastEnd - opt.time;
-            if (sounding > beat * 0.25 && (opt.amp ?? 1) < p.lastAmp * 0.95) s -= 0.3;
+            if (sounding > beat * 0.25 && (opt.amp ?? 1) < p.lastAmp * MEL.holdAmp) s -= MEL.hold;
+            // même note rejouée alors qu'elle sonne encore : souvent l'accompagnement ou un écho de l'IA
+            if (sounding > beat * 0.25 && opt.midi === p.last) s -= MEL.rep;
           }
         }
         if (!best || s > best.score)

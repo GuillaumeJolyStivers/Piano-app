@@ -361,6 +361,19 @@ for (const S of SONGS) {
         const bt = 60 / a.bpm;
         row['corr_' + d] = c;
         if (d === 'medium' && process.env.CAUSES) txt += `\n          causes : ${causes(sc, a.melodySrc ?? a.raw)}`;
+        if (d === 'medium' && process.env.EXTRADBG) {
+          // notes en trop : pendant une note tenue de la référence (même nom ou autre), ou dans un silence
+          const k = { 'répétition d\'une note tenue': 0, 'autre note pendant une note tenue': 0, 'dans un silence de la mélodie': 0, 'à côté d\'une note de la référence': 0 };
+          const len = {};
+          for (const e of sc.c.extra) {
+            const hold = sc.ref3.find((r) => r.time < e.time - 0.3 * bt && r.time + r.dur > e.time);
+            const near = sc.ref3.some((r) => Math.abs(r.time - e.time) <= 0.3 * bt);
+            const key = near ? 'à côté d\'une note de la référence' : hold ? (hold.midi % 12 === e.midi % 12 ? 'répétition d\'une note tenue' : 'autre note pendant une note tenue') : 'dans un silence de la mélodie';
+            k[key]++;
+            const q = Math.round(e.dur / bt * 4) / 4; len[q] = (len[q] || 0) + 1;
+          }
+          txt += `\n          notes en trop (${sc.c.extra.length}) : ${Object.entries(k).map(([x, v]) => `${x} ${v}`).join(' · ')} | durées (temps) ${JSON.stringify(len)}`;
+        }
         if (process.env.PITCHDBG && d === 'medium') {
           // mauvaises hauteurs : écart (demi-tons, classe) et appartenance à la gamme du morceau
           const scale = new Set(M.scaleOf ? [...M.scaleOf(a.key)].map((x) => (x + 120) % 12) : []);
