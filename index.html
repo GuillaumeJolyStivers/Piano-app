@@ -30,6 +30,7 @@
               📄 Importer un fichier MIDI…
               <input id="midi-file" type="file" accept=".mid,.midi,audio/midi" hidden />
             </label>
+            <button type="button" id="open-mutopia" class="btn" title="Des centaines de partitions libres (classique, romantique, baroque…), du Mutopia Project">🎼 Partitions libres</button>
           </div>
         </div>
 
@@ -233,6 +234,22 @@
     </section>
 
     <!-- Import MIDI -->
+    <dialog id="mutopia-dialog" class="wide">
+      <h2>🎼 Partitions libres du Mutopia Project</h2>
+      <p class="muted small">Pièces pour piano du <a href="https://www.mutopiaproject.org/" target="_blank" rel="noopener">Mutopia Project</a>,
+        dans le domaine public ou sous licence Creative Commons. Le niveau est une estimation (nombre de notes par seconde).
+        Choisis une pièce : elle s'ouvre dans l'import MIDI, où tu peux la simplifier.</p>
+      <div class="mutopia-filters">
+        <input id="mutopia-q" type="search" placeholder="Titre ou compositeur (ex. : Bach menuet, Satie, Für Elise)" />
+        <select id="mutopia-inst" aria-label="Formation"></select>
+        <select id="mutopia-style" aria-label="Style"></select>
+        <select id="mutopia-level" aria-label="Niveau"></select>
+      </div>
+      <p class="muted small" id="mutopia-count"></p>
+      <div id="mutopia-list" class="mutopia-list"></div>
+      <div class="actions"><button type="button" id="mutopia-close" class="btn">Fermer</button></div>
+    </dialog>
+
     <dialog id="midi-dialog">
       <form method="dialog" id="midi-form">
         <h2>Importer un fichier MIDI</h2>

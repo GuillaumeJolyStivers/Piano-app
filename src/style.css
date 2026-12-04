@@ -372,3 +372,18 @@ dialog label.range input { flex: 1; min-width: 120px; accent-color: var(--accent
 
 .snd-import { display: inline-block; margin-bottom: 6px; cursor: pointer; }
 #snd-bank { width: 100%; margin-bottom: 8px; }
+
+/* ---------- Catalogue Mutopia ---------- */
+dialog.wide { width: min(820px, calc(100vw - 32px)); }
+.mutopia-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.mutopia-filters input { flex: 1 1 260px; }
+.mutopia-filters input, .mutopia-filters select {
+  padding: 8px 10px; font: inherit; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+}
+.mutopia-list { max-height: min(52vh, 520px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.mutopia-item {
+  text-align: left; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--text); font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+}
+.mutopia-item:hover { border-color: var(--accent); }
+.mutopia-item span { font-size: 12px; color: var(--muted); }

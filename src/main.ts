@@ -15,6 +15,7 @@ import { downloadMidi } from './midi-export';
 import { guessKeys, pickDevice, KEY_COUNTS, lowestFor } from './keyboards';
 import type { Settings, Song } from './types';
 import type { Difficulty } from './arrange';
+import { initMutopia, mutopiaCredit } from './mutopia';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -334,11 +335,25 @@ function refreshMidi() {
   }
 }
 
+/** Crédit de la pièce importée (catalogue Mutopia : auteur et licence, à garder avec le morceau) */
+let midiCredit: string | null = null;
+
 $<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;
   const file = inp.files?.[0];
   inp.value = '';
   if (!file) return;
+  midiCredit = null;
+  await openMidiImport(file);
+});
+
+initMutopia((file, piece) => {
+  midiCredit = mutopiaCredit(piece);
+  void openMidiImport(file, piece.t);
+}, toast);
+
+/** Fenêtre d'import d'un fichier MIDI (choisi sur l'ordinateur ou dans le catalogue) */
+async function openMidiImport(file: File, title?: string) {
   try {
     midiParsed = await parseMidiFile(file);
   } catch (err) {
@@ -347,8 +362,8 @@ $<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
   }
   const p = midiParsed;
   midiRoles = guessRoles(p);
-  $('midi-file-name').textContent = file.name;
-  $<HTMLInputElement>('midi-title').value = p.title;
+  $('midi-file-name').textContent = midiCredit ?? file.name;
+  $<HTMLInputElement>('midi-title').value = title ?? p.title;
   const sum = $('midi-summary');
   sum.replaceChildren();
   const pitched = p.tracks.filter((t) => !t.percussion).length;
@@ -371,7 +386,7 @@ $<HTMLInputElement>('midi-file').addEventListener('change', async (e) => {
   renderMidiTracks();
   refreshMidi();
   midiDialog.showModal();
-});
+}
 document.querySelectorAll<HTMLInputElement>('input[name="mdiff"]').forEach((r) => r.addEventListener('change', refreshMidi));
 $('midi-easykey').addEventListener('change', refreshMidi);
 $('midi-cancel').addEventListener('click', () => {
@@ -392,7 +407,11 @@ $('midi-form').addEventListener('submit', (e) => {
   e.preventDefault();
   refreshMidi();
   if (!midiSong) return;
-  addUserSong({ ...midiSong, title: $<HTMLInputElement>('midi-title').value.trim() || midiSong.title });
+  addUserSong({
+    ...midiSong,
+    title: $<HTMLInputElement>('midi-title').value.trim() || midiSong.title,
+    ...(midiCredit ? { subtitle: `${midiCredit} · ${midiSong.subtitle}` } : {}),
+  });
   toast(`« ${midiSong.title} » ajouté !`);
   midiDialog.close();
 });
