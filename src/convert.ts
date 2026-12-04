@@ -100,13 +100,16 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   // mélange sans batterie, pour la tonalité, le tempo et les accords
   const noDrums = new Float32Array(stems.vocals.length);
   for (let i = 0; i < noDrums.length; i++) noDrums[i] = stems.vocals[i] + stems.bass[i] + stems.other[i];
-  const mix = await transcribe(monoTo22k(noDrums, SEPARATION_RATE), listen(0.7, 0.78, 'Détection des notes (tous les instruments sauf la batterie)'));
-  const vocals = await transcribe(monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.78, 0.86, 'Détection de la mélodie chantée'));
-  const bass = await transcribe(monoTo22k(stems.bass, SEPARATION_RATE), listen(0.86, 0.91, 'Détection de la ligne de basse'));
+  // voix isolée plus finement (Kim_Vocal_2), pour transcrire le chant ; à défaut, celle de HTDemucs
+  const { runMdxVocals } = await import('./mdx');
+  const fineVocals = await runMdxVocals(chan(0), chan(1), (p) => onProgress('Isolation fine du chant…', 0.7 + p * 0.06));
+  const mix = await transcribe(monoTo22k(noDrums, SEPARATION_RATE), listen(0.76, 0.82, 'Détection des notes (tous les instruments sauf la batterie)'));
+  const vocals = await transcribe(monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.82, 0.87, 'Détection de la mélodie chantée'));
+  const bass = await transcribe(monoTo22k(stems.bass, SEPARATION_RATE), listen(0.87, 0.91, 'Détection de la ligne de basse'));
   // mélodie chantée : GAME (notes chantées directement, plus complètes) ; à défaut, suivi de la voix
   // SwiftF0 puis découpage en notes
   const { runGame } = await import('./game-voice');
-  let voice = (await runGame(stems.vocals, (p) => onProgress('Transcription du chant (GAME)…', 0.91 + p * 0.02))) ?? undefined;
+  let voice = (await runGame(fineVocals ?? stems.vocals, (p) => onProgress('Transcription du chant (GAME)…', 0.91 + p * 0.02))) ?? undefined;
   if (!voice) {
     const { trackVoice, voiceNotes } = await import('./voice');
     const track = await trackVoice(monoTo22k(stems.vocals, SEPARATION_RATE, 16000), (p) =>
