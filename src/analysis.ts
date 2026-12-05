@@ -249,9 +249,10 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * l'on mesure la présence d'une note de la piste basse, part minimale de la piste basse (par rapport au
  * mélange) pour s'en servir, ligne de basse rendue monophonique (1) ou non (0), force du candidat
  * « fondamentale de l'accord » face aux notes de la piste basse (0 : jamais préféré), durée (en temps)
- * du début de partie de mesure où le repli sur les accords écoute les notes graves.
+ * du début de partie de mesure où le repli sur les accords écoute les notes graves, notes du mélange
+ * sous cette hauteur prises comme piste de basse quand il n'y en a pas (0 : non).
  */
-export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99 };
+export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99, mixLow: 0 };
 
 /**
  * Une basse ne joue qu'une note à la fois : l'IA, elle, entend souvent en plus les harmoniques de la
@@ -984,7 +985,9 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     for (const n of left) if (!b || n.time > b.time + 1e-3 || (Math.abs(n.time - b.time) < 1e-3 && n.midi < b.midi)) b = n;
     return b ? b.midi : null;
   };
-  if (a.bassSrc && a.bassSrc.length) {
+  // sans piste de basse utilisable, les notes graves du mélange peuvent en tenir lieu (BASS.mixLow)
+  const bassSrc = a.bassSrc?.length ? a.bassSrc : BASS.mixLow ? a.raw.filter((n) => n.midi < BASS.mixLow && n.midi >= 28) : null;
+  if (bassSrc && bassSrc.length) {
     // Pour chaque créneau : la note de basse qui sonne à ce moment (même commencée avant) ou qui
     // démarre dans la première moitié du créneau ; à défaut, la fondamentale de l'accord.
     // Ainsi, la main gauche ne laisse pas de trou tant que la musique joue.
@@ -992,7 +995,7 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
     const bassStep = difficulty === 'medium' ? beat * (B === 3 ? 3 : 2) : beat;
     const hasSound = (t: number, len: number) => a.raw.some((n) => n.time < t + len && n.time + n.dur > t);
     for (let t = a.downbeat; t < a.duration - 0.05; t += bassStep) {
-      const cands = a.bassSrc.filter(
+      const cands = bassSrc.filter(
         (n) => (n.time <= t + 0.06 && n.time + n.dur > t + 0.1) || (n.time > t - 0.06 && n.time < t + bassStep * 0.5),
       );
       let midi: number | null = null;
