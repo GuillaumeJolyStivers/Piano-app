@@ -21,8 +21,11 @@ export function gameToRaw(notes: GameNote[]): RawNote[] {
   });
 }
 
-/** vocals : piste voix séparée, mono, 44,1 kHz */
-export function runGame(vocals: Float32Array, onProgress: (p: number) => void): Promise<RawNote[] | null> {
+/**
+ * vocals : piste voix séparée, mono, 44,1 kHz. Calcul sur la carte graphique si possible ; device impose
+ * l'un ou l'autre (banc de test).
+ */
+export function runGame(vocals: Float32Array, onProgress: (p: number) => void, device?: 'webgpu' | 'wasm'): Promise<RawNote[] | null> {
   const w = new Worker(new URL('./game-voice.worker.ts', import.meta.url), { type: 'module' });
   return new Promise((resolve) => {
     const done = (v: RawNote[] | null) => {
@@ -33,7 +36,7 @@ export function runGame(vocals: Float32Array, onProgress: (p: number) => void): 
       const m = e.data;
       if (m.type === 'progress') onProgress(m.pct);
       else if (m.type === 'done') {
-        console.info(`Chant : GAME, ${m.notes.length} notes (${m.secs.toFixed(1)} s)`);
+        console.info(`Chant : GAME, ${m.notes.length} notes (calcul : ${m.device}, ${m.secs.toFixed(1)} s)`);
         done(m.notes.length ? gameToRaw(m.notes) : null);
       } else {
         console.warn('GAME indisponible :', m.message);
@@ -45,6 +48,6 @@ export function runGame(vocals: Float32Array, onProgress: (p: number) => void): 
       done(null);
     };
     const copy = vocals.slice();
-    w.postMessage({ vocals: copy }, [copy.buffer]);
+    w.postMessage({ vocals: copy, device }, [copy.buffer]);
   });
 }

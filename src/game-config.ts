@@ -25,5 +25,5 @@ export interface GameNote {
 
 export type GameMessage =
   | { type: 'progress'; pct: number }
-  | { type: 'done'; notes: GameNote[]; secs: number }
+  | { type: 'done'; notes: GameNote[]; secs: number; device: string }
   | { type: 'error'; message: string };

@@ -4,7 +4,8 @@ import { runGame } from '/src/game-voice.ts';
 document.getElementById('f').addEventListener('change', async (e) => {
   const x = new Float32Array(await e.target.files[0].arrayBuffer());
   const t0 = performance.now();
-  const notes = await runGame(x, (p) => console.log('PROGRESS', Math.round(p * 100)));
+  const device = new URLSearchParams(location.search).get('device') || undefined;
+  const notes = await runGame(x, (p) => console.log('PROGRESS', Math.round(p * 100)), device);
   window.__dump = JSON.stringify({ secs: (performance.now() - t0) / 1000, notes });
 });
 </script>
