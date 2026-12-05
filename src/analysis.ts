@@ -58,6 +58,8 @@ export interface Analysis {
   /** Mélodie et basse venant de pistes séparées (séparation des instruments), si disponibles */
   melodySrc?: RawNote[];
   bassSrc?: RawNote[];
+  /** Part de la piste basse séparée par rapport au mélange (seuil de confiance, banc d'essai) */
+  bassShare?: number;
 }
 
 export interface ArrangeOptions {
@@ -242,7 +244,67 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * et sans tierce sont reconnus, mais un accord simple est préféré à score égal.
  */
 /** Choix de la note de basse (main gauche) sans piste de basse séparée */
-export const BASS = { rootW: 1.3 };
+/**
+ * Réglages de la basse : poids de la fondamentale (repli sur les accords), part du début du créneau où
+ * l'on mesure la présence d'une note de la piste basse, part minimale de la piste basse (par rapport au
+ * mélange) pour s'en servir, ligne de basse rendue monophonique (1) ou non (0), force du candidat
+ * « fondamentale de l'accord » face aux notes de la piste basse (0 : jamais préféré).
+ */
+export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0 };
+
+/**
+ * Une basse ne joue qu'une note à la fois : l'IA, elle, entend souvent en plus les harmoniques de la
+ * note (octave, octave + quinte, deux octaves au-dessus) et les donne comme des notes. Une note qui sonne
+ * en même temps qu'une note plus grave dont elle est une harmonique est fondue dans celle-ci (qui garde
+ * la force la plus grande) ; deux notes sans ce lien se partagent le temps : la plus récente coupe
+ * l'autre, sauf si elle est nettement plus faible et brève (elle est alors retirée).
+ */
+export function monoBass(notes: RawNote[]): RawNote[] {
+  const s = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi).map((n) => ({ ...n }));
+  const gone = new Set<RawNote>();
+  const overlap = (a: RawNote, b: RawNote) => Math.min(a.time + a.dur, b.time + b.dur) - Math.max(a.time, b.time);
+  for (let i = 0; i < s.length; i++) {
+    const a = s[i];
+    if (gone.has(a)) continue;
+    for (let j = i + 1; j < s.length && s[j].time < a.time + a.dur; j++) {
+      const b = s[j];
+      if (gone.has(b)) continue;
+      const ov = overlap(a, b);
+      if (ov <= 0.02) continue;
+      const lo = a.midi <= b.midi ? a : b;
+      const hi = lo === a ? b : a;
+      const d = hi.midi - lo.midi;
+      // harmonique de la note grave : on la fond (sauf si la note grave est presque inaudible)
+      if ((d === 12 || d === 19 || d === 24) && ov >= 0.5 * Math.min(a.dur, b.dur) && (lo.amp ?? 1) >= 0.4 * (hi.amp ?? 1)) {
+        lo.amp = Math.max(lo.amp ?? 1, hi.amp ?? 1);
+        if (hi.time < lo.time - 0.02) { lo.dur += lo.time - hi.time; lo.time = hi.time; }
+        gone.add(hi);
+        if (hi === a) break;
+        continue;
+      }
+      if (d === 0) {
+        // même hauteur : une seule note
+        a.dur = Math.max(a.dur, b.time + b.dur - a.time);
+        a.amp = Math.max(a.amp ?? 1, b.amp ?? 1);
+        gone.add(b);
+        continue;
+      }
+      // note plus récente, faible et brève, pendant une note tenue : un reste
+      if ((b.amp ?? 1) < 0.6 * (a.amp ?? 1) && b.dur < 0.5 * a.dur && b.time > a.time + 0.03) { gone.add(b); continue; }
+      // sinon la plus récente coupe la précédente
+      if (b.time > a.time + 0.03) a.dur = Math.max(0.03, b.time - a.time);
+      else if ((b.amp ?? 1) * b.dur > (a.amp ?? 1) * a.dur) { gone.add(a); break; }
+      else gone.add(b);
+    }
+  }
+  return s.filter((n) => !gone.has(n));
+}
+
+/** Notes d'un accord (classes de hauteur), septième comprise quand l'accord en a une */
+function chordTones(c: { root: number; minor: boolean; quality?: ChordQuality }): number[] {
+  const iv = QUALITIES.find((q) => q.q === c.quality)?.iv ?? [0, c.minor ? 3 : 4, 7];
+  return iv.map((i) => (c.root + i) % 12);
+}
 export const CH = { bassW: 0.6, change: 0.35, sevenths: true, power: true, extPenalty: 0.06, dia: 0.08, voiceW: 0.3 };
 
 /** Qualités d'accords reconnues : intervalles depuis la fondamentale */
@@ -528,8 +590,9 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
   // on la reconnaît à sa faible part de notes franches par rapport au mélange.
   if (voiceOk ?? vocalsOk) result.melodySrc = voiceOk && vocalsOk && VOX.fill ? fillVoice(voiceOk, vocalsOk) : voiceOk ?? vocalsOk;
   if (stems.bass) {
-    const b = cleanStem(stems.bass).filter((n) => n.midi < 60);
-    if (stemShare(b, raw) >= 0.25) result.bassSrc = b;
+    const b = cleanStem(BASS.mono ? monoBass(stems.bass) : stems.bass).filter((n) => n.midi < 60);
+    result.bassShare = stemShare(b, raw);
+    if (result.bassShare >= BASS.share) result.bassSrc = b;
   }
   return result;
 }
@@ -932,17 +995,23 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
         (n) => (n.time <= t + 0.06 && n.time + n.dur > t + 0.1) || (n.time > t - 0.06 && n.time < t + bassStep * 0.5),
       );
       let midi: number | null = null;
+      const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
       if (cands.length) {
         // les notes de l'accord en cours sont favorisées (le piano « déborde » parfois sur la basse)
-        const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
-        const tones = c ? [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12] : null;
+        const tones = c ? chordTones(c) : null;
+        // la note du temps fort compte : on ne mesure sa présence que sur le début du créneau (une basse
+        // qui anticipe le temps suivant, « do… sol » en disco, ne doit pas prendre la place du do)
         const w = (n: RawNote) =>
           (n.amp ?? 1) *
-          (Math.min(n.time + n.dur, t + bassStep) - Math.max(n.time, t)) *
+          (Math.max(0, Math.min(n.time + n.dur, t + bassStep * BASS.early) - Math.max(n.time, t)) +
+            0.1 * Math.max(0, Math.min(n.time + n.dur, t + bassStep) - Math.max(n.time, t))) *
           (!tones || tones.includes(n.midi % 12) ? 1 : 0.35);
-        midi = cands.reduce((x, y) => (w(y) > w(x) ? y : x)).midi;
+        const best = cands.reduce((x, y) => (w(y) > w(x) ? y : x));
+        midi = best.midi;
+        // confiance du créneau : si la piste n'a rien de net au début du créneau, la fondamentale de
+        // l'accord (candidat « virtuel » de force moyenne) l'emporte
+        if (c && BASS.prior > 0 && w(best) < BASS.prior * 0.5 * bassStep * BASS.early) midi = c.root + 36;
       } else if (hasSound(t, bassStep)) {
-        const c = a.chords.find((x) => t + 0.02 >= x.start && t + 0.02 < x.end);
         if (c) midi = c.root + 36;
       }
       if (midi === null) continue;

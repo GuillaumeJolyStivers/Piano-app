@@ -61,6 +61,72 @@ function fMeasure(ref, est, tol = 0.07) {
   return p + r ? 2 * p * r / (p + r) : 0;
 }
 
+// Diagnostic de la main gauche (BASSDBG=1) : créneaux de la main gauche au niveau moyen (une note par
+// demi-mesure, une par mesure à 3 temps), justesse au début de chaque créneau, causes des erreurs et
+// trois oracles (la note qu'un tricheur prendrait) :
+// - densité : la basse de référence la plus présente dans le créneau (plafond d'une note par créneau) ;
+// - sélection : la bonne note si elle figure parmi les notes graves entendues (piste basse brute et
+//   mélange), sinon la note actuelle ;
+// - repli : fondamentale de l'accord de référence (ce que vaudrait le repli avec des accords parfaits) ;
+//   et repli actuel : fondamentale des accords de l'app.
+let lastBass = null;
+function bassDiag(a, L, bassA, stems, toA, back, refChord, S) {
+  const beat = 60 / a.bpm, B = a.beatsPerBar || 4, step = beat * (B === 3 ? 3 : 2);
+  const scale = M.scaleOf(a.key);
+  const heard = [...(stems?.bass ?? []), ...a.raw.map(back).filter((n) => n.midi < 55)];
+  const slots = [];
+  let dbgN = 0;
+  for (let t = a.downbeat; t < a.duration - 0.05; t += step) {
+    const t0 = toA(t), t1 = toA(t + step);
+    if (t0 < 3 || t0 > S.end - 0.5) continue;
+    // basse de référence : celle qui sonne au début du créneau (ou démarre juste après), sinon la plus présente
+    const ov = (n) => Math.min(t1, n.time + n.dur) - Math.max(t0, n.time);
+    const inSlot = bassA.filter((n) => ov(n) > 0.02);
+    if (!inSlot.length) continue;
+    const atStart = inSlot.filter((n) => n.time <= t0 + 0.1 && n.time + n.dur > t0 + 0.05);
+    const ref = (atStart.length ? atStart : inSlot).reduce((x, y) => (ov(y) > ov(x) ? y : x));
+    const dom = inSlot.reduce((x, y) => (ov(y) > ov(x) ? y : x));
+    const lh = L.filter((h) => t0 + 0.05 >= h.time && t0 + 0.05 < h.time + h.dur + 0.03);
+    const lhPc = lh.length ? lh.reduce((x, y) => (y.midi < x.midi ? y : x)).midi % 12 : null;
+    const cands = heard.filter((n) => (n.time <= t0 + 0.06 && n.time + n.dur > t0 + 0.1) || (n.time > t0 - 0.06 && n.time < t0 + (t1 - t0) * 0.5));
+    const m = (t + 0.02);
+    const appC = a.chords.find((x) => m >= x.start && m < x.end);
+    const rc = refChord(t0 + 0.1);
+    if (process.env.BASSDBG === '2' && lhPc !== ref.midi % 12 && dbgN++ < 25) console.log(`   ${t0.toFixed(1)}s réf ${FR[ref.midi % 12]}${ref.midi} (${inSlot.map((n) => FR[n.midi % 12] + n.midi).join(' ')}) | main gauche ${lhPc === null ? '—' : FR[lhPc]} | accord ${appC ? FR[appC.root] + (appC.minor ? 'm' : '') : '—'} | piste : ${(a.bassSrc ?? []).map(back).filter((n) => (n.time <= t0 + 0.06 && n.time + n.dur > t0 + 0.1) || (n.time > t0 - 0.06 && n.time < t0 + (t1 - t0) * 0.5)).map((n) => `${FR[n.midi % 12]}${n.midi}@${(n.time - t0).toFixed(2)}+${n.dur.toFixed(2)}×${(n.amp ?? 1).toFixed(2)}`).join(' ')}`);
+    slots.push({ t0, ref: ref.midi % 12, dom: dom.midi % 12, lhPc, heard: cands.some((n) => n.midi % 12 === ref.midi % 12), any: cands.length > 0, appRoot: appC ? appC.root : null, refRoot: rc ? rc.root : null });
+  }
+  const n = slots.length || 1;
+  const P = (k) => `${Math.round((100 * k) / n)} %`;
+  let ok = 0, chg = 0, okChg = 0, empty = 0, outKey = 0, inKey = 0, prev = null;
+  const cause = { 'non entendue': 0, 'entendue mais mal choisie': 0, 'accord de l\'app faux': 0, 'renversement (fondamentale juste, basse autre)': 0, 'trou': 0 };
+  let oDens = 0, oSel = 0, oRep = 0, oApp = 0, heardOk = 0;
+  for (const s of slots) {
+    const good = s.lhPc === s.ref;
+    if (good) ok++;
+    if (prev !== null && s.ref !== prev) { chg++; if (good) okChg++; }
+    prev = s.ref;
+    if (s.lhPc === null) empty++;
+    else if (!good) { if (scale.has(s.lhPc)) inKey++; else outKey++; }
+    if (!good) {
+      if (s.lhPc === null) cause['trou']++;
+      else if (a.bassSrc?.length) cause[s.heard ? 'entendue mais mal choisie' : 'non entendue']++;
+      else if (s.appRoot !== null && s.refRoot !== null && s.appRoot === s.refRoot) cause['renversement (fondamentale juste, basse autre)']++;
+      else if (s.heard) cause['entendue mais mal choisie']++;
+      else cause['accord de l\'app faux']++;
+    }
+    if (s.dom === s.ref) oDens++;
+    if (s.heard) heardOk++;
+    if (s.heard || good) oSel++;
+    if (s.refRoot === s.ref) oRep++;
+    if (s.appRoot === s.ref) oApp++;
+  }
+  lastBass = { slot: ok / n, chg: okChg / Math.max(1, chg) };
+  return `\n          main gauche (BASSDBG) : ${slots.length} créneaux, justes ${P(ok)}, aux changements de basse ${Math.round((100 * okChg) / Math.max(1, chg))} % (${chg}), vides ${P(empty)}, fausses dans la gamme ${P(inKey)} / hors gamme ${P(outKey)}` +
+    ` | part de la piste basse ${a.bassShare === undefined ? '—' : a.bassShare.toFixed(2)}${a.bassSrc?.length ? ' (gardée)' : ''}` +
+    `\n          erreurs : ${Object.entries(cause).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(' · ')}` +
+    `\n          oracles : densité ${P(oDens)} · sélection ${P(oSel)} (bonne note entendue ${P(heardOk)}) · repli accords parfaits ${P(oRep)} · repli accords de l'app ${P(oApp)}`;
+}
+
 const results = [];
 for (const S of SONGS) {
   if (only && !only.includes(S.id)) continue;
@@ -319,6 +385,9 @@ for (const S of SONGS) {
       if (a.bassSrc?.length) { const bs = a.bassSrc.map(back).filter((n) => n.time < S.end); const f = onsetF1(bassA, bs, 0.1, true); const f8 = onsetF1(bassA, bs, 0.1, false); txt += `, piste séparée : ${bs.length} notes pour ${bassA.length}, débuts F1 ${pct(f.f1)} (octave juste ${pct(f8.f1)})`; }
       else txt += ', sans piste de basse';
       txt += ')';
+      const bd = bassDiag(a, L, bassA, stems, toA, back, refChord, S);
+      row.bassSlot = lastBass.slot; row.bassChg = lastBass.chg;
+      if (process.env.BASSDBG) txt += bd;
     }
     txt += `\n        échelle ${scale}, calage ${g.toFixed(2)} s, dérive ${(Math.min(...offs) - g).toFixed(2)}..${(Math.max(...offs) - g).toFixed(2)} s | confusions : ${Object.entries(conf).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + '×' + v).join(' ')}`;
     // retouches nécessaires pour retrouver la mélodie de référence à partir d'un arrangement
