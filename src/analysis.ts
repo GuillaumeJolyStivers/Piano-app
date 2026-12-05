@@ -248,9 +248,10 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * Réglages de la basse : poids de la fondamentale (repli sur les accords), part du début du créneau où
  * l'on mesure la présence d'une note de la piste basse, part minimale de la piste basse (par rapport au
  * mélange) pour s'en servir, ligne de basse rendue monophonique (1) ou non (0), force du candidat
- * « fondamentale de l'accord » face aux notes de la piste basse (0 : jamais préféré).
+ * « fondamentale de l'accord » face aux notes de la piste basse (0 : jamais préféré), durée (en temps)
+ * du début de partie de mesure où le repli sur les accords écoute les notes graves.
  */
-export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0 };
+export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99 };
 
 /**
  * Une basse ne joue qu'une note à la fois : l'IA, elle, entend souvent en plus les harmoniques de la
@@ -1031,8 +1032,10 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
       const tones = [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12];
       // note de l'accord la plus présente au grave (durée × force), la fondamentale étant favorisée
       const e = new Array(12).fill(0);
+      // présence mesurée sur le début de la partie (la note du temps fort, pas celle qui anticipe la suite)
+      const end = t + Math.min(len, BASS.fbWin * beat);
       for (const n of lows) {
-        const ov = Math.min(t + len, n.time + n.dur) - Math.max(t - 0.08, n.time);
+        const ov = Math.min(end, n.time + n.dur) - Math.max(t - 0.08, n.time);
         if (ov > 0 && tones.includes(n.midi % 12)) e[n.midi % 12] += ov * (n.amp ?? 1) * (n.midi % 12 === c.root ? BASS.rootW : 1);
       }
       let pc = c.root;
