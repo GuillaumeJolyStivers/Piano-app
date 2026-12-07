@@ -79,3 +79,16 @@ for (let k = from; k < Math.min(nb, from + +nShow); k++) {
   const ln = L.filter((n) => n.time >= t - 0.01 && n.time < t + bar - 0.01).map((n) => `${((n.time - t) / beat).toFixed(1)}${nm(n.midi)}/${(n.dur / beat).toFixed(1)}`);
   console.log(`m${String(k + 1).padStart(3)} ${bars[k].match(/.{4}/g).join('|')}  basse: ${bn.join(' ')}\n      app: ${ln.join(' ')}`);
 }
+// MIDI de l'arrangement (deux mains), pour écouter : MIDIOUT=<fichier.mid>
+if (process.env.MIDIOUT) {
+  const { createRequire } = await import('module');
+  const { Midi } = createRequire(import.meta.url)('@tonejs/midi');
+  const m = new Midi();
+  m.header.setTempo(a.bpm);
+  for (const [h, nm] of [['R', 'Main droite'], ['L', 'Main gauche']]) {
+    const tr = m.addTrack(); tr.name = nm;
+    for (const n of ar.notes.filter((x) => x.hand === h)) tr.addNote({ midi: n.midi, time: Math.max(0, n.time - a.downbeat), duration: n.dur * 0.95, velocity: 0.75 });
+  }
+  fs.writeFileSync(process.env.MIDIOUT, Buffer.from(m.toArray()));
+  console.log('MIDI écrit :', process.env.MIDIOUT);
+}
