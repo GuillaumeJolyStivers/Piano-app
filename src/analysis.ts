@@ -258,7 +258,7 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * du début de partie de mesure où le repli sur les accords écoute les notes graves, notes du mélange
  * sous cette hauteur prises comme piste de basse quand il n'y en a pas (0 : non).
  */
-export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99, mixLow: 0, pulse: 1, pulseThr: 0.35, pulseWin: 4, pulseRec: 0.5, pulseAlone: 0.8, offThr: 0.35, offRec: 0.5, offMin: 0.17 };
+export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99, mixLow: 0, pulse: 1, pulseThr: 0.35, pulseWin: 4, pulseRec: 0.5, pulseAlone: 0.8, offThr: 0.35, offRec: 0.65, offMin: 0.17 };
 
 /**
  * Attaques dans le grave (grosse caisse, basse) : montée de l'énergie sous 150 Hz, toutes les 10 ms,
