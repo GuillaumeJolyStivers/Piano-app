@@ -60,6 +60,8 @@ export interface AudioAnalysis extends ModelOutput {
   nets?: NetsResult;
   /** Attaques dans le grave (grosse caisse, basse) toutes les 10 ms : rythme de la main gauche */
   low?: Float32Array;
+  /** Attaques de la piste basse séparée toutes les 10 ms : basse à contretemps */
+  bassLow?: Float32Array;
 }
 
 /**
@@ -109,6 +111,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   const drums = new Float32Array(noDrums.length);
   for (let i = 0; i < drums.length; i++) drums[i] = (left[i] + right[i]) / 2 - noDrums[i];
   const low = lowAttacks(drums, SEPARATION_RATE);
+  const bassLow = lowAttacks(stems.bass, SEPARATION_RATE, 300);
   // voix isolée plus finement (Kim_Vocal_2), pour transcrire le chant ; à défaut, celle de HTDemucs
   const { runMdxVocals } = await import('./mdx');
   const fineVocals = await runMdxVocals(left, right, (p) => onProgress('Isolation fine du chant…', 0.7 + p * 0.06));
@@ -135,6 +138,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
       stems: { vocals: { frames: vocals.frames, onsets: vocals.onsets }, bass: { frames: bass.frames, onsets: bass.onsets }, voice },
       nets,
       low,
+      bassLow,
     },
     0.5,
   );
@@ -143,7 +147,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
 }
 
 /** Relance l'analyse avec une autre sensibilité (rapide : l'IA n'est pas relancée). */
-export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' | 'nets' | 'low'>, sensitivity: number): AudioAnalysis {
+export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' | 'nets' | 'low' | 'bassLow'>, sensitivity: number): AudioAnalysis {
   const raw = notesFromModel(a.frames, a.onsets, sensitivity);
   if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
   const stems = a.stems
@@ -158,8 +162,9 @@ export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' |
     flux: a.nets?.beatLogits ? beatSalience(a.nets.beatLogits) : undefined,
     downbeat: a.nets?.downLogits ?? undefined,
     low: a.low,
+    bassLow: a.bassLow,
   });
-  return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, low: a.low, sensitivity, analysis };
+  return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, low: a.low, bassLow: a.bassLow, sensitivity, analysis };
 }
 
 /** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */
@@ -175,6 +180,7 @@ export function songFromAnalysis(
   difficulty: Difficulty,
   easyKey: boolean,
   accomp?: AccompChoice,
+  offbeat = false,
 ): Song {
   let notes;
   let transpose;
@@ -184,7 +190,7 @@ export function songFromAnalysis(
     const r = accompany(a, accomp.style, easyKey, accomp.guide, a.beatsPerBar);
     ({ notes, transpose, backing, chords } = r);
   } else {
-    ({ notes, transpose } = arrangeSong(a, { difficulty, easyKey }));
+    ({ notes, transpose } = arrangeSong(a, { difficulty, easyKey, offbeat }));
   }
   if (!notes.length) throw new Error("La conversion n'a pas donné de notes jouables.");
   // on démarre au premier temps de la mesure de la première note

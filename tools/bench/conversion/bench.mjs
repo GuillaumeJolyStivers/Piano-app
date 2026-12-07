@@ -267,7 +267,10 @@ for (const S of SONGS) {
     if (process.env.TTRACE) M.TEMPO.trace = [];
     S._low ??= {};
     S._low[mode] ??= lowOf(dir, S.audio, mode === 'B');
-    let a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat, low: S._low[mode] });
+    // attaques de la piste basse séparée (basse à contretemps), comme l'app
+    const bf = `${dir}/audio/${S.audio}.bass.f32`;
+    if (mode === 'B' && !process.env.NOLOW && fs.existsSync(bf)) { const x = fs.readFileSync(bf); S._bassLow ??= M.lowAttacks(new Float32Array(x.buffer, x.byteOffset, x.length / 4), 44100, 300); }
+    let a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat, low: S._low[mode], bassLow: mode === 'B' ? S._bassLow : undefined });
     if (mode === 'P' && process.env.P2PTOP) {
       // mélodie = voix du dessus de la reprise (la note la plus aiguë de chaque attaque)
       const sky = [];
@@ -410,9 +413,9 @@ for (const S of SONGS) {
       txt += ')';
       // rythme de la main gauche : à chaque créneau du niveau (temps en complet, demi-mesure en moyen), la main
       // gauche attaque-t-elle quand la basse ou la grosse caisse de référence attaque ?
-      const grv = (d) => {
-        const Lm = M.arrangeSong(a, { difficulty: d, easyKey: false }).notes.filter((n) => n.hand === 'L');
-        const B = a.beatsPerBar || 4, step = d === 'medium' ? beat * (B === 3 ? 3 : 2) : beat;
+      const grv = (d, offbeat = false) => {
+        const Lm = M.arrangeSong(a, { difficulty: d, easyKey: false, offbeat }).notes.filter((n) => n.hand === 'L');
+        const B = a.beatsPerBar || 4, step = offbeat ? beat / 2 : d === 'medium' ? beat * (B === 3 ? 3 : 2) : beat;
         let tp = 0, fp = 0, fn = 0;
         for (let t = a.downbeat; t < a.duration; t += step) {
           const ta = toA(t); if (ta < 3 || ta > S.end) continue;
@@ -425,6 +428,14 @@ for (const S of SONGS) {
       };
       const gM = grv('medium'), gF = grv('full');
       row.grvM = gM.f1; row.grvF = gF.f1;
+      // basse à contretemps : grille de croches, sans puis avec l'option
+      const g8 = (() => { const L0 = M.arrangeSong(a, { difficulty: 'full', easyKey: false }).notes.filter((n) => n.hand === 'L'); return L0; })();
+      const gO = grv('full', true);
+      const gF8 = (() => { let tp = 0, fp = 0, fn = 0; for (let t = a.downbeat; t < a.duration; t += beat / 2) { const ta = toA(t); if (ta < 3 || ta > S.end) continue;
+        const ref = bassA.some((n) => Math.abs(n.time - ta) < 0.07) || kickA.some((n) => Math.abs(n.time - ta) < 0.07); const app = g8.some((n) => Math.abs(n.time - t) < 0.02);
+        if (ref && app) tp++; else if (app) fp++; else if (ref) fn++; } const p = tp / Math.max(1, tp + fp), r = tp / Math.max(1, tp + fn); return { f1: p + r ? 2 * p * r / (p + r) : 0, p, r }; })();
+      row.grvF8 = gF8.f1; row.grvO = gO.f1;
+      txt += `\n        contretemps (grille de croches) : complet F1 ${pct(gF8.f1)} (préc. ${pct(gF8.p)}, rappel ${pct(gF8.r)}) → avec l'option ${pct(gO.f1)} (préc. ${pct(gO.p)}, rappel ${pct(gO.r)}, ${gO.rate.toFixed(2)}/s)`;
       txt += `\n        rythme main gauche (basse + grosse caisse de réf. ${kickA.length ? '' : 'sans grosse caisse '}) : moyen F1 ${pct(gM.f1)} (préc. ${pct(gM.p)}, rappel ${pct(gM.r)}, ${gM.rate.toFixed(2)}/s) · complet F1 ${pct(gF.f1)} (préc. ${pct(gF.p)}, rappel ${pct(gF.r)}, ${gF.rate.toFixed(2)}/s)`;
       const bd = bassDiag(a, L, bassA, stems, toA, back, refChord, S);
       row.bassSlot = lastBass.slot; row.bassChg = lastBass.chg;

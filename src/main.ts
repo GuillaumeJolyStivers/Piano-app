@@ -465,6 +465,7 @@ function convertChoice() {
   return {
     diff: (document.querySelector('input[name="diff"]:checked') as HTMLInputElement).value as Difficulty,
     easyKey: $<HTMLInputElement>('convert-easykey').checked,
+    offbeat: $<HTMLInputElement>('convert-offbeat').checked,
     title: $<HTMLInputElement>('convert-title').value.trim() || 'Mon morceau',
     accomp:
       convertKind === 'accomp'
@@ -501,9 +502,9 @@ async function refreshArrangement() {
   const { songFromAnalysis } = await import('./convert');
   const { keyName, chordName, easyShift } = await import('./analysis');
   const a = analysisResult.analysis;
-  const { diff, easyKey, title, accomp } = convertChoice();
+  const { diff, easyKey, offbeat, title, accomp } = convertChoice();
   try {
-    previewSong = songFromAnalysis(a, title, diff, easyKey, accomp);
+    previewSong = songFromAnalysis(a, title, diff, easyKey, accomp, offbeat);
     $('convert-error').classList.add('hidden');
   } catch (err) {
     previewSong = null;
@@ -594,7 +595,15 @@ dialog.addEventListener('cancel', (e) => {
   else stopPreview();
 });
 
-document.querySelectorAll<HTMLInputElement>('input[name="diff"]').forEach((r) => r.addEventListener('change', () => void refreshArrangement()));
+// basse à contretemps : option du niveau complet
+const showOffbeat = () => $('offbeat-row').classList.toggle('hidden', convertChoice().diff !== 'full');
+document.querySelectorAll<HTMLInputElement>('input[name="diff"]').forEach((r) =>
+  r.addEventListener('change', () => {
+    showOffbeat();
+    void refreshArrangement();
+  }),
+);
+$('convert-offbeat').addEventListener('change', () => void refreshArrangement());
 $('convert-easykey').addEventListener('change', () => void refreshArrangement());
 $('convert-sens').addEventListener('change', async (e) => {
   if (!analysisResult) return;

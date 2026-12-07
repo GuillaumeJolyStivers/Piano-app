@@ -40,7 +40,10 @@ if (!process.env.NOLOW) {
     low = M.lowAttacks(x, 22050);
   }
 }
-const a = M.analyze(raw, stems, { flux, chordLogits, downbeat: bt.downLogits ? Float32Array.from(bt.downLogits) : undefined, low });
+// attaques de la piste basse séparée (basse à contretemps, OFFBEAT=1)
+let bassLow;
+if (mode === 'B' && !process.env.NOLOW && fs.existsSync(f('bass.f32'))) { const x = fs.readFileSync(f('bass.f32')); bassLow = M.lowAttacks(new Float32Array(x.buffer, x.byteOffset, x.length / 4), 44100, 300); }
+const a = M.analyze(raw, stems, { flux, chordLogits, downbeat: bt.downLogits ? Float32Array.from(bt.downLogits) : undefined, low, bassLow });
 const beat = 60 / a.bpm, B = a.beatsPerBar || 4, sx = beat / 4, bar = beat * B;
 console.log(`${name} ${mode} : ${a.bpm.toFixed(1)} bpm, ${B} temps, premier temps ${a.downbeat.toFixed(2)} s, part basse ${a.bassShare?.toFixed(2)}, piste basse ${a.bassSrc ? a.bassSrc.length + ' notes' : 'rejetée'}`);
 const bass = a.bassSrc ?? [];
@@ -66,7 +69,7 @@ const cnt = new Map();
 for (const r of bars) cnt.set(r, (cnt.get(r) ?? 0) + 1);
 console.log('figures les plus fréquentes :');
 for (const [r, c] of [...cnt].sort((x, y) => y[1] - x[1]).slice(0, 8)) console.log(`  ${r.match(/.{4}/g).join('|')}  ×${c}`);
-const ar = M.arrangeSong(a, { difficulty: process.env.LEVEL ?? 'full', easyKey: false });
+const ar = M.arrangeSong(a, { difficulty: process.env.LEVEL ?? 'full', easyKey: false, offbeat: !!process.env.OFFBEAT });
 const L = ar.notes.filter((n) => n.hand === 'L');
 const dur = a.duration - a.downbeat;
 console.log(`main gauche (${process.env.LEVEL ?? 'full'}) : ${L.length} notes, ${(L.length / dur).toFixed(2)} attaques/s ; basse séparée : ${(bass.length / dur).toFixed(2)} attaques/s`);

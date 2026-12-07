@@ -62,11 +62,15 @@ export interface Analysis {
   bassShare?: number;
   /** Force de l'attaque dans le grave (grosse caisse, basse) autour d'un instant musical (≈ 1 pour une attaque franche) */
   lowAt?: (t: number) => number;
+  /** Force de l'attaque de la piste basse séparée autour d'un instant musical (basse à contretemps) */
+  bassAt?: (t: number) => number;
 }
 
 export interface ArrangeOptions {
   difficulty: Difficulty;
   easyKey: boolean;
+  /** Complet : basse à contretemps (fondamentale sur le temps, octave entre les temps) là où la basse du morceau attaque régulièrement entre les temps */
+  offbeat?: boolean;
 }
 
 export interface Arrangement {
@@ -254,16 +258,16 @@ function diatonic(k: Key): { root: number; minor: boolean }[] {
  * du début de partie de mesure où le repli sur les accords écoute les notes graves, notes du mélange
  * sous cette hauteur prises comme piste de basse quand il n'y en a pas (0 : non).
  */
-export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99, mixLow: 0, pulse: 1, pulseThr: 0.35, pulseWin: 4, pulseRec: 0.5, pulseAlone: 0.8 };
+export const BASS = { rootW: 1.3, early: 0.5, share: 0.25, mono: 0, prior: 0, fbWin: 99, mixLow: 0, pulse: 1, pulseThr: 0.35, pulseWin: 4, pulseRec: 0.5, pulseAlone: 0.8, offThr: 0.35, offRec: 0.5, offMin: 0.17 };
 
 /**
  * Attaques dans le grave (grosse caisse, basse) : montée de l'énergie sous 150 Hz, toutes les 10 ms,
  * ramenée à ≈ 1 pour une attaque franche. Sert à donner à la main gauche le rythme du morceau
  * (une note répétée est rejouée sur chaque coup au lieu d'être tenue).
  */
-export function lowAttacks(audio: Float32Array, sampleRate: number): Float32Array {
+export function lowAttacks(audio: Float32Array, sampleRate: number, cutoff = 150): Float32Array {
   // passe-bas du 4e ordre (deux biquads de Butterworth à 150 Hz)
-  const w = (2 * Math.PI * 150) / sampleRate;
+  const w = (2 * Math.PI * cutoff) / sampleRate;
   const al = Math.sin(w) / (2 * Math.SQRT1_2);
   const cw = Math.cos(w);
   const a0 = 1 + al;
@@ -530,6 +534,8 @@ export interface AnalyzeOptions {
   beatsPerBar?: number;
   /** Attaques dans le grave toutes les 10 ms (lowAttacks, temps de l'enregistrement) */
   low?: Float32Array;
+  /** Attaques de la piste basse séparée toutes les 10 ms (lowAttacks, temps de l'enregistrement) */
+  bassLow?: Float32Array;
 }
 
 export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOptions = {}): Analysis {
@@ -621,14 +627,15 @@ export function analyze(rawIn: RawNote[], stems: StemNotes = {}, opts: AnalyzeOp
     toAudio: (t) => warp.toAudio(t - lead),
     toMusic: (t) => warp.toMusic(t) + lead,
   };
-  const low = opts.low;
-  if (low?.length)
-    result.lowAt = (t) => {
-      const f = Math.round(warp.toAudio(t - lead) / 0.01);
-      let m = 0;
-      for (let k = f - 3; k <= f + 3; k++) if (k >= 0 && k < low.length) m = Math.max(m, low[k]);
-      return m;
-    };
+  // force d'attaque autour d'un instant musical (±30 ms dans l'enregistrement)
+  const attackAt = (low: Float32Array) => (t: number) => {
+    const f = Math.round(warp.toAudio(t - lead) / 0.01);
+    let m = 0;
+    for (let k = f - 3; k <= f + 3; k++) if (k >= 0 && k < low.length) m = Math.max(m, low[k]);
+    return m;
+  };
+  if (opts.low?.length) result.lowAt = attackAt(opts.low);
+  if (opts.bassLow?.length) result.bassAt = attackAt(opts.bassLow);
   if (opts.trusted) {
     result.trusted = true;
     if (stems.vocals?.length) result.melodySrc = stems.vocals;
@@ -1031,25 +1038,49 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
   // dernière note de basse jouée (la plus grave du dernier instant) : la suivante se prend tout près
   const lastBass = (): number | null => {
     let b: Note | null = null;
-    for (const n of left) if (!b || n.time > b.time + 1e-3 || (Math.abs(n.time - b.time) < 1e-3 && n.midi < b.midi)) b = n;
+    for (const n of left) {
+      if (upper.has(n)) continue;
+      if (!b || n.time > b.time + 1e-3 || (Math.abs(n.time - b.time) < 1e-3 && n.midi < b.midi)) b = n;
+    }
     return b ? b.midi : null;
   };
   // Rythme du morceau : un instant de la main gauche où le grave attaque (grosse caisse, basse), et où il
   // attaque aussi à la même place dans la plupart des mesures voisines. Une note répétée y est rejouée au
   // lieu d'être tenue : la main gauche marque la pulsation (« boum boum » d'un morceau dansant) là où elle
   // existe, et tient ses notes dans les passages calmes.
-  const groove = (t: number) => {
-    if (!BASS.pulse || !a.lowAt) return false;
+  // part des mesures voisines (±pulseWin) où ça attaque à la même place
+  const recurrent = (at: (u: number) => number, t: number, thr: number) => {
     let n = 0;
     let h = 0;
     for (let k = -BASS.pulseWin; k <= BASS.pulseWin; k++) {
       const u = t + k * bar;
       if (u < a.downbeat - 0.01 || u > a.duration) continue;
       n++;
-      if (a.lowAt(u) >= BASS.pulseThr) h++;
+      if (at(u) >= thr) h++;
     }
-    const rec = n ? h / n : 0;
+    return n ? h / n : 0;
+  };
+  const groove = (t: number) => {
+    if (!BASS.pulse || !a.lowAt) return false;
+    const rec = recurrent(a.lowAt, t, BASS.pulseThr);
     return rec >= BASS.pulseAlone || (rec >= BASS.pulseRec && a.lowAt(t) >= BASS.pulseThr);
+  };
+  // Basse à contretemps (option du niveau complet) : la basse attaque entre les temps (« et ») dans la
+  // plupart des mesures voisines. On joue alors la note sur le temps et son octave sur le « et » : les
+  // octaves alternées des morceaux dansants. Pas au-delà d'un tempo raisonnable (croche ≥ offMin s).
+  const offAt = a.bassAt ?? a.lowAt;
+  const offbeat = (t: number) =>
+    !!opts.offbeat && difficulty === 'full' && !!offAt && pulse === 1 && beat / 2 >= BASS.offMin &&
+    recurrent(offAt, t + beat / 2, BASS.offThr) >= BASS.offRec;
+  // notes d'octave ajoutées au contretemps : la note de basse suivante se place d'après la note grave
+  const upper = new Set<Note>();
+  const pushOffbeat = (midi: number, t: number, len: number) => {
+    for (let u = t; u < t + len - 0.01; u += beat) {
+      left.push({ midi, time: u, dur: beat / 2, hand: 'L' });
+      const o: Note = { midi: midi + 12, time: u + beat / 2, dur: beat / 2, hand: 'L' };
+      upper.add(o);
+      left.push(o);
+    }
   };
   // sans piste de basse utilisable, les notes graves du mélange peuvent en tenir lieu (BASS.mixLow)
   const bassSrc = a.bassSrc?.length ? a.bassSrc : BASS.mixLow ? a.raw.filter((n) => n.midi < BASS.mixLow && n.midi >= 28) : null;
@@ -1086,6 +1117,10 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
       }
       if (midi === null) continue;
       midi = nearestBass(midi + shift, lastBass());
+      if (offbeat(t)) {
+        pushOffbeat(midi, t, bassStep);
+        continue;
+      }
       const prev = left[left.length - 1];
       // même note que le créneau précédent : on la tient au lieu de la rejouer (plus simple à jouer)
       // (sauf sur un coup de la pulsation du morceau)
@@ -1129,6 +1164,10 @@ export function arrangeSong(a: Analysis, opts: ArrangeOptions): Arrangement {
       }
       for (const h of halves) {
         const root = bassFor(h.c, h.at, h.len);
+        if (offbeat(h.at)) {
+          pushOffbeat(root, h.at, h.len);
+          continue;
+        }
         // complet à 3 temps : « boum-tchac-tchac » de valse (basse, puis l'accord sur les temps 2 et 3)
         if (difficulty === 'full' && B === 3 && Math.abs(h.len - beat * 3) < 1e-6) {
           left.push({ midi: root, time: h.at, dur: beat * 0.95, hand: 'L' });
