@@ -21,7 +21,26 @@ const flux = new Float32Array(bt.beatLogits.length * 2);
 bt.beatLogits.forEach((l, i) => { const p = 1 / (1 + Math.exp(-l)); flux[2 * i] = p; flux[2 * i + 1] = p; });
 const cb = fs.readFileSync(f('chordnet.f32'));
 const chordLogits = new Float32Array(cb.buffer, cb.byteOffset, cb.length / 4);
-const a = M.analyze(raw, stems, { flux, chordLogits, downbeat: bt.downLogits ? Float32Array.from(bt.downLogits) : undefined });
+// attaques dans le grave, comme l'app (mélange mono 22 050 Hz) ; NOLOW=1 pour s'en passer
+let low;
+if (!process.env.NOLOW) {
+  const b = fs.readFileSync(f('wav'));
+  const data = b.subarray(b.indexOf('data') + 8);
+  if (mode === 'B' && !process.env.LOWMIX) {
+    // batterie = mélange − (chant + basse + autres), comme l'app avec séparation
+    const S = ['vocals', 'bass', 'other'].map((k) => { const x = fs.readFileSync(f(k + '.f32')); return new Float32Array(x.buffer, x.byteOffset, x.length / 4); });
+    const n = Math.min(Math.floor(data.length / 4), ...S.map((x) => x.length));
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = (data.readInt16LE(i * 4) + data.readInt16LE(i * 4 + 2)) / 2 / 32768 - S[0][i] - S[1][i] - S[2][i];
+    low = M.lowAttacks(x, 44100);
+  } else {
+    const n = Math.floor(data.length / 8);
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) s += data.readInt16LE(i * 8 + k * 2); x[i] = s / 4 / 32768; }
+    low = M.lowAttacks(x, 22050);
+  }
+}
+const a = M.analyze(raw, stems, { flux, chordLogits, downbeat: bt.downLogits ? Float32Array.from(bt.downLogits) : undefined, low });
 const beat = 60 / a.bpm, B = a.beatsPerBar || 4, sx = beat / 4, bar = beat * B;
 console.log(`${name} ${mode} : ${a.bpm.toFixed(1)} bpm, ${B} temps, premier temps ${a.downbeat.toFixed(2)} s, part basse ${a.bassShare?.toFixed(2)}, piste basse ${a.bassSrc ? a.bassSrc.length + ' notes' : 'rejetée'}`);
 const bass = a.bassSrc ?? [];
@@ -34,7 +53,6 @@ for (let t = a.downbeat, k = 0; t < a.duration - bar / 2; t += bar, k++) {
     const s = Math.round((n.time - t) / sx);
     if (s < 0 || s >= slots) continue;
     if (Math.abs(n.time - (t + s * sx)) > sx * 0.45) continue;
-    row[s] = M.noteName ? '' : 'x';
     row[s] = 'x';
     hist[s]++; histW[s] += n.amp ?? 1;
   }

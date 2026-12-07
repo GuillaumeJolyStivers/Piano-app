@@ -1,4 +1,4 @@
-import { analyze, arrangeSong, keyName, notesFromModel, stemSensitivity, type Analysis } from './analysis';
+import { analyze, arrangeSong, keyName, lowAttacks, notesFromModel, stemSensitivity, type Analysis } from './analysis';
 import { estimateLevel, type Difficulty, type RawNote } from './arrange';
 import { accompany, ACCOMP_STYLES, type AccompStyle } from './accomp';
 import type { Song } from './types';
@@ -58,6 +58,8 @@ export interface AudioAnalysis extends ModelOutput {
   stems?: { vocals: ModelOutput; bass: ModelOutput; voice?: RawNote[] };
   /** Sorties des réseaux des temps et des accords (null : indisponible, on se rabat sur les notes) */
   nets?: NetsResult;
+  /** Attaques dans le grave (grosse caisse, basse) toutes les 10 ms : rythme de la main gauche */
+  low?: Float32Array;
 }
 
 /**
@@ -80,7 +82,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
     console.info(`Transcription terminée (calcul : ${out.backend})`);
     const nets = await netsOf(audio, onProgress, 0.88, 0.97);
     onProgress('Analyse musicale (tonalité, accords, mélodie)…', 0.98);
-    const result = reanalyze({ frames: out.frames, onsets: out.onsets, nets }, 0.5);
+    const result = reanalyze({ frames: out.frames, onsets: out.onsets, nets, low: lowAttacks(audio, SAMPLE_RATE) }, 0.5);
     onProgress('Terminé !', 1);
     return result;
   }
@@ -90,7 +92,9 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   const cached = await isModelCached();
   const sepFrom = cached ? 0.04 : 0.3;
   const chan = (c: number) => resample(decoded.getChannelData(Math.min(c, decoded.numberOfChannels - 1)), decoded.sampleRate, SEPARATION_RATE);
-  const stems = await separate(chan(0), chan(1), (stage, p, detail) => {
+  const left = chan(0);
+  const right = chan(1);
+  const stems = await separate(left, right, (stage, p, detail) => {
     if (stage === 'download') onProgress(`Téléchargement du modèle de séparation (une seule fois) : ${detail}`, 0.02 + p * 0.27);
     else if (stage === 'load') onProgress('Préparation du modèle de séparation…', sepFrom - 0.01);
     else onProgress(`Séparation des instruments : segment ${detail}…`, sepFrom + p * (0.7 - sepFrom));
@@ -100,9 +104,14 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   // mélange sans batterie, pour la tonalité, le tempo et les accords
   const noDrums = new Float32Array(stems.vocals.length);
   for (let i = 0; i < noDrums.length; i++) noDrums[i] = stems.vocals[i] + stems.bass[i] + stems.other[i];
+  // batterie = mélange − (chant + basse + autres) : ses attaques graves sont celles de la grosse caisse,
+  // plus nettes que dans le mélange où la basse attaque aussi entre les temps
+  const drums = new Float32Array(noDrums.length);
+  for (let i = 0; i < drums.length; i++) drums[i] = (left[i] + right[i]) / 2 - noDrums[i];
+  const low = lowAttacks(drums, SEPARATION_RATE);
   // voix isolée plus finement (Kim_Vocal_2), pour transcrire le chant ; à défaut, celle de HTDemucs
   const { runMdxVocals } = await import('./mdx');
-  const fineVocals = await runMdxVocals(chan(0), chan(1), (p) => onProgress('Isolation fine du chant…', 0.7 + p * 0.06));
+  const fineVocals = await runMdxVocals(left, right, (p) => onProgress('Isolation fine du chant…', 0.7 + p * 0.06));
   const mix = await transcribe(monoTo22k(noDrums, SEPARATION_RATE), listen(0.76, 0.82, 'Détection des notes (tous les instruments sauf la batterie)'));
   const vocals = await transcribe(monoTo22k(stems.vocals, SEPARATION_RATE), listen(0.82, 0.87, 'Détection de la mélodie chantée'));
   const bass = await transcribe(monoTo22k(stems.bass, SEPARATION_RATE), listen(0.87, 0.91, 'Détection de la ligne de basse'));
@@ -125,6 +134,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
       onsets: mix.onsets,
       stems: { vocals: { frames: vocals.frames, onsets: vocals.onsets }, bass: { frames: bass.frames, onsets: bass.onsets }, voice },
       nets,
+      low,
     },
     0.5,
   );
@@ -133,7 +143,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
 }
 
 /** Relance l'analyse avec une autre sensibilité (rapide : l'IA n'est pas relancée). */
-export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' | 'nets'>, sensitivity: number): AudioAnalysis {
+export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' | 'nets' | 'low'>, sensitivity: number): AudioAnalysis {
   const raw = notesFromModel(a.frames, a.onsets, sensitivity);
   if (!raw.length) throw new Error("Aucune note n'a été détectée dans ce fichier.");
   const stems = a.stems
@@ -147,8 +157,9 @@ export function reanalyze(a: Pick<AudioAnalysis, 'frames' | 'onsets' | 'stems' |
     chordLogits: a.nets?.chordLogits ?? undefined,
     flux: a.nets?.beatLogits ? beatSalience(a.nets.beatLogits) : undefined,
     downbeat: a.nets?.downLogits ?? undefined,
+    low: a.low,
   });
-  return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, sensitivity, analysis };
+  return { frames: a.frames, onsets: a.onsets, stems: a.stems, nets: a.nets, low: a.low, sensitivity, analysis };
 }
 
 /** Étape instantanée : arrangement jouable selon les choix, recalé sur les mesures. */

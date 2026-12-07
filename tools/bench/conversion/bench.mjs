@@ -37,6 +37,25 @@ function fluxOf(dir, name) {
   for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) s += data.readInt16LE(i * 8 + k * 2); x[i] = s / 4 / 32768; }
   return M.onsetEnvelope(x, 22050);
 }
+// attaques dans le grave (grosse caisse, basse), calculées comme dans l'app : sur le mélange mono 22 050 Hz,
+// ou, avec séparation (pistes de stemdump.cjs présentes), sur la batterie = mélange − (chant + basse + autres)
+function lowOf(dir, name, drums) {
+  if (process.env.NOLOW || !M.lowAttacks) return undefined;
+  const b = fs.readFileSync(`${dir}/audio/${name}.wav`);
+  const data = b.subarray(b.indexOf('data') + 8);
+  const st = (k) => `${dir}/audio/${name}.${k}.f32`;
+  if (drums && !process.env.LOWMIX && fs.existsSync(st('other'))) {
+    const S = ['vocals', 'bass', 'other'].map((k) => { const x = fs.readFileSync(st(k)); return new Float32Array(x.buffer, x.byteOffset, x.length / 4); });
+    const n = Math.min(Math.floor(data.length / 4), ...S.map((x) => x.length));
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = (data.readInt16LE(i * 4) + data.readInt16LE(i * 4 + 2)) / 2 / 32768 - S[0][i] - S[1][i] - S[2][i];
+    return M.lowAttacks(x, 44100);
+  }
+  const n = Math.floor(data.length / 8);
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) s += data.readInt16LE(i * 8 + k * 2); x[i] = s / 4 / 32768; }
+  return M.lowAttacks(x, 22050);
+}
 const dir = process.argv[3];
 const only = process.argv[4] ? process.argv[4].split(',') : null;
 const modes = (process.argv[5] ?? 'A,B').split(',');
@@ -217,6 +236,8 @@ for (const S of SONGS) {
     const W = (t) => t + off(t);
     const warpN = (ns) => ns.map((n) => { const t = W(n.time); return { ...n, time: t, dur: Math.max(0.02, W(n.time + n.dur) - t) }; }).filter((n) => n.time > 0.5 && n.time < S.end);
     const allA = warpN(all), bassA = warpN(line(pick(S.bass), false));
+    // grosse caisse de référence (pistes de percussion, notes 35 et 36)
+    const kickA = warpN(scl(midi.tracks.filter((t) => t.instrument.percussion).flatMap((t) => t.notes.filter((n) => (n.midi === 35 || n.midi === 36) && n.velocity > 0.05).map((n) => ({ midi: n.midi, time: n.time, dur: 0.05 })))));
     let melA = warpN(line(pick(S.melody), true));
     // mélodie chantée de référence : fichier UltraStar recalé sur la voix de l'enregistrement
     if (S.ustar && fs.existsSync(`${dir}/ultrastar/${S.ustar}.txt`)) {
@@ -244,7 +265,9 @@ for (const S of SONGS) {
       if (bt.downLogits) downbeat = Float32Array.from(bt.downLogits);
     }
     if (process.env.TTRACE) M.TEMPO.trace = [];
-    let a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat });
+    S._low ??= {};
+    S._low[mode] ??= lowOf(dir, S.audio, mode === 'B');
+    let a = M.analyze(raw, stems, { flux: fluxOf(dir, S.audio), chordLogits, downbeat, low: S._low[mode] });
     if (mode === 'P' && process.env.P2PTOP) {
       // mélodie = voix du dessus de la reprise (la note la plus aiguë de chaque attaque)
       const sky = [];
@@ -385,6 +408,24 @@ for (const S of SONGS) {
       if (a.bassSrc?.length) { const bs = a.bassSrc.map(back).filter((n) => n.time < S.end); const f = onsetF1(bassA, bs, 0.1, true); const f8 = onsetF1(bassA, bs, 0.1, false); txt += `, piste séparée : ${bs.length} notes pour ${bassA.length}, débuts F1 ${pct(f.f1)} (octave juste ${pct(f8.f1)})`; }
       else txt += ', sans piste de basse';
       txt += ')';
+      // rythme de la main gauche : à chaque créneau du niveau (temps en complet, demi-mesure en moyen), la main
+      // gauche attaque-t-elle quand la basse ou la grosse caisse de référence attaque ?
+      const grv = (d) => {
+        const Lm = M.arrangeSong(a, { difficulty: d, easyKey: false }).notes.filter((n) => n.hand === 'L');
+        const B = a.beatsPerBar || 4, step = d === 'medium' ? beat * (B === 3 ? 3 : 2) : beat;
+        let tp = 0, fp = 0, fn = 0;
+        for (let t = a.downbeat; t < a.duration; t += step) {
+          const ta = toA(t); if (ta < 3 || ta > S.end) continue;
+          const ref = bassA.some((n) => Math.abs(n.time - ta) < 0.07) || kickA.some((n) => Math.abs(n.time - ta) < 0.07);
+          const app = Lm.some((n) => Math.abs(n.time - t) < 0.02);
+          if (ref && app) tp++; else if (app) fp++; else if (ref) fn++;
+        }
+        const p = tp / Math.max(1, tp + fp), r = tp / Math.max(1, tp + fn);
+        return { f1: p + r ? (2 * p * r) / (p + r) : 0, p, r, rate: Lm.length / Math.max(1, a.duration - a.downbeat) };
+      };
+      const gM = grv('medium'), gF = grv('full');
+      row.grvM = gM.f1; row.grvF = gF.f1;
+      txt += `\n        rythme main gauche (basse + grosse caisse de réf. ${kickA.length ? '' : 'sans grosse caisse '}) : moyen F1 ${pct(gM.f1)} (préc. ${pct(gM.p)}, rappel ${pct(gM.r)}, ${gM.rate.toFixed(2)}/s) · complet F1 ${pct(gF.f1)} (préc. ${pct(gF.p)}, rappel ${pct(gF.r)}, ${gF.rate.toFixed(2)}/s)`;
       const bd = bassDiag(a, L, bassA, stems, toA, back, refChord, S);
       row.bassSlot = lastBass.slot; row.bassChg = lastBass.chg;
       if (process.env.BASSDBG) txt += bd;
