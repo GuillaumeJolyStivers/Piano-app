@@ -1,9 +1,9 @@
-// Morceau de test pour l'autotest de l'app Mac (aucun enregistrement réel n'est publié) : 40 s à 120 BPM,
+// Morceau de test pour l'autotest de l'app Mac (aucun enregistrement réel n'est publié) : 40 s (par défaut) à 120 BPM,
 // grosse caisse sur les temps, charleston entre les temps, basse, accords tenus et une « voix » (sinus
 // avec vibrato) qui chante une mélodie simple. WAV stéréo 16 bits, 44,1 kHz.
-// Usage : node make-test-audio.cjs <sortie.wav>
+// Usage : node make-test-audio.cjs <sortie.wav> [durée en secondes = 40]
 const fs = require('fs');
-const SR = 44100, LEN = 40, BPM = 120, beat = 60 / BPM;
+const SR = 44100, LEN = Number(process.argv[3] ?? 40), BPM = 120, beat = 60 / BPM;
 const n = SR * LEN;
 const L = new Float32Array(n), R = new Float32Array(n);
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
