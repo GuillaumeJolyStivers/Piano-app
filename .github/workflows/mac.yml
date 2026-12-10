@@ -1,0 +1,66 @@
+name: App Mac
+
+# Construit l'app Mac (Electron, puce Apple) sur un Mac de GitHub, puis l'essaie : conversion complète
+# d'un morceau de synthèse (séparation comprise), niveau complet avec basse à contretemps. Le .dmg et le
+# rapport de l'essai sont joints à l'exécution (Actions → App Mac → Artifacts). Une étiquette mac-v*
+# publie aussi le .dmg dans une « release » du dépôt.
+
+on:
+  push:
+    branches: [main, conversion-phase1]
+    tags: ['mac-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: App web
+        run: |
+          npm ci
+          npm run build
+      - name: App Mac (.dmg)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci
+          npm run dist
+          ls -la release
+      - name: Essai sur le Mac (conversion complète)
+        working-directory: desktop
+        run: |
+          node make-test-audio.cjs "$RUNNER_TEMP/test.wav"
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          "release/mac-arm64/Piano Rythme.app/Contents/MacOS/Piano Rythme" --selftest="$RUNNER_TEMP/test.wav" --selftest-out="$PWD/release/autotest.json" 2>&1 | grep -vE "^\[[0-9]+:[0-9/.]+:(WARNING|INFO)" | tee release/autotest.log
+          node -e "const r=require('./release/autotest.json'); console.log(JSON.stringify(r,null,1)); process.exit(r.ok?0:1)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: piano-rythme-mac
+          path: |
+            desktop/release/*.dmg
+            desktop/release/autotest.json
+            desktop/release/autotest.log
+          retention-days: 30
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/mac-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" desktop/release/*.dmg --title "Piano Rythme pour Mac ${GITHUB_REF_NAME#mac-v}" --notes-file desktop/LISEZ-MOI.md

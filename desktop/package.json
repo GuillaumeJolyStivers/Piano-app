@@ -1,0 +1,34 @@
+{
+  "name": "piano-rythme-mac",
+  "productName": "Piano Rythme",
+  "version": "1.0.0",
+  "description": "Piano Rythme, l'app Mac",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "copy-app": "node copy-app.cjs",
+    "start": "npm run copy-app && electron .",
+    "dist": "npm run copy-app && electron-builder --mac --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "io.github.guillaumejolystivers.pianorythme",
+    "productName": "Piano Rythme",
+    "copyright": "Piano Rythme",
+    "files": ["main.cjs", "selftest.cjs", "app/**/*"],
+    "directories": { "output": "release", "buildResources": "build" },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "category": "public.app-category.music",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": { "LSMinimumSystemVersion": "12.0" }
+    },
+    "dmg": { "title": "Piano Rythme", "artifactName": "Piano-Rythme-${version}-mac.dmg" }
+  }
+}
