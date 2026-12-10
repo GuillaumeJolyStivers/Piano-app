@@ -8,7 +8,8 @@
   "scripts": {
     "copy-app": "node copy-app.cjs",
     "start": "npm run copy-app && electron .",
-    "dist": "npm run copy-app && electron-builder --mac --arm64 --publish never"
+    "dist": "npm run copy-app && electron-builder --mac --arm64 --publish never",
+    "dist:win": "npm run copy-app && electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -18,17 +19,60 @@
     "appId": "io.github.guillaumejolystivers.pianorythme",
     "productName": "Piano Rythme",
     "copyright": "Piano Rythme",
-    "files": ["main.cjs", "selftest.cjs", "app/**/*"],
-    "directories": { "output": "release", "buildResources": "build" },
+    "files": [
+      "main.cjs",
+      "selftest.cjs",
+      "app/**/*"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
     "mac": {
-      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
       "category": "public.app-category.music",
       "icon": "build/icon.png",
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "extendInfo": { "LSMinimumSystemVersion": "12.0" }
+      "extendInfo": {
+        "LSMinimumSystemVersion": "12.0"
+      }
     },
-    "dmg": { "title": "Piano Rythme", "artifactName": "Piano-Rythme-${version}-mac.dmg" }
+    "dmg": {
+      "title": "Piano Rythme",
+      "artifactName": "Piano-Rythme-${version}-mac.dmg"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Piano Rythme",
+      "installerLanguages": [
+        "fr_FR"
+      ],
+      "language": "1036",
+      "artifactName": "Piano-Rythme-Setup-${version}.exe"
+    }
   }
 }
