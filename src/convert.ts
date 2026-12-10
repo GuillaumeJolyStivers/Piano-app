@@ -90,7 +90,7 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
   }
 
   // --- Séparation des instruments
-  const { separate, SEPARATION_RATE, isModelCached } = await import('./separate');
+  const { separate, SEPARATION_RATE, isModelCached, releaseSeparator } = await import('./separate');
   const cached = await isModelCached();
   const sepFrom = cached ? 0.04 : 0.3;
   const chan = (c: number) => resample(decoded.getChannelData(Math.min(c, decoded.numberOfChannels - 1)), decoded.sampleRate, SEPARATION_RATE);
@@ -102,6 +102,9 @@ export async function analyzeAudio(file: File, onProgress: Progress, separateSte
     else onProgress(`Séparation des instruments : segment ${detail}…`, sepFrom + p * (0.7 - sepFrom));
   });
   console.info(`Séparation terminée (calcul : ${stems.device})`);
+  // modèle de séparation libéré tout de suite (il est sur le disque, rechargé en quelques secondes à la
+  // prochaine conversion) : la mémoire va aux étapes suivantes (chant, GAME), utile sur un Mac de 8 Go
+  await releaseSeparator();
 
   // mélange sans batterie, pour la tonalité, le tempo et les accords
   const noDrums = new Float32Array(stems.vocals.length);
