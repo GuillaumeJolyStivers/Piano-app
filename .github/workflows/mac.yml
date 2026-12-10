@@ -2,14 +2,19 @@ name: App Mac
 
 # Construit l'app Mac (Electron, puce Apple) sur un Mac de GitHub, puis l'essaie : conversion complète
 # d'un morceau de synthèse (séparation comprise), niveau complet avec basse à contretemps. Le .dmg et le
-# rapport de l'essai sont joints à l'exécution (Actions → App Mac → Artifacts). Une étiquette mac-v*
-# publie aussi le .dmg dans une « release » du dépôt.
+# rapport de l'essai sont joints à l'exécution (Actions → App Mac → Artifacts). Une étiquette mac-v*, ou un
+# lancement à la main avec un numéro de version, publie aussi le .dmg dans une « release » du dépôt.
 
 on:
   push:
     branches: [main, conversion-phase1]
     tags: ['mac-v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Version à publier (ex. 1.0.0) ; vide : construire et essayer sans publier'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -67,7 +72,11 @@ jobs:
             desktop/release/autotest-long.*
           retention-days: 30
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/mac-v')
+        if: startsWith(github.ref, 'refs/tags/mac-v') || inputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" desktop/release/*.dmg --title "Piano Rythme pour Mac ${GITHUB_REF_NAME#mac-v}" --notes-file desktop/LISEZ-MOI.md
+          VERSION: ${{ inputs.release }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "$VERSION" ]; then TAG="mac-v$VERSION"; fi
+          gh release create "$TAG" desktop/release/*.dmg --target "$GITHUB_SHA" --title "Piano Rythme pour Mac ${TAG#mac-v}" --notes-file desktop/LISEZ-MOI.md
