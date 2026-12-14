@@ -66,6 +66,15 @@ input.onStatus((s) => {
     ? `Le mode écoute et l'accompagnement sont joués par le piano (${s.outputs[0]}) avec ses propres sons`
     : 'Branche le piano en USB pour pouvoir le faire jouer';
 });
+// piano branché pendant le piano libre (ou reconnu après son ouverture) : c'est lui qui fait le son,
+// celui de l'app (en retard sur le sien) est coupé
+{
+  let had = 0;
+  input.onStatus((s) => {
+    if (s.devices.length && !had && screenNow === 'free') $<HTMLInputElement>('free-appsound').checked = false;
+    had = s.devices.length;
+  });
+}
 // clavier branché ou débranché : la liste « Clavier » indique le modèle reconnu
 input.onStatus(() => queueMicrotask(() => {
   renderKeysSelect();

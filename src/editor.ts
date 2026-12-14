@@ -195,7 +195,7 @@ export class Editor {
     $<HTMLInputElement>('ed-bpm').value = String(this.bpm);
     $<HTMLSelectElement>('ed-meter').value = String(this.beatsPerBar);
     this.active = true;
-    this.unsubNote = this.deps.input.onNote((m, on, v) => this.onPianoNote(m, on, v));
+    this.unsubNote = this.deps.input.onNote((m, on, v, at) => this.onPianoNote(m, on, v, at));
     this.syncUi();
     requestAnimationFrame(() => {
       this.centerOnNotes();
@@ -524,14 +524,14 @@ export class Editor {
 
   // ---------------------------------------------------------------- saisie au piano
 
-  private onPianoNote(midi: number, on: boolean, _vel: number) {
+  private onPianoNote(midi: number, on: boolean, _vel: number, at = performance.now()) {
     if (!this.active || midi < LO || midi > HI) return;
     if (this.recording) {
-      this.recordNote(midi, on);
+      this.recordNote(midi, on, at);
       return;
     }
     if (!this.stepInput || !on) return;
-    const now = performance.now();
+    const now = at;
     // plusieurs touches presque ensemble = un accord, à la même position
     const chord = now - this.lastStep.at < 120;
     if (!chord) this.checkpoint();
@@ -618,16 +618,17 @@ export class Editor {
   }
 
   /** Temps musical actuel de la lecture (précis à la milliseconde) */
-  private nowBeat(): number {
+  /** Temps musical (en temps) d'un instant de performance.now : celui où le piano a envoyé la note */
+  private nowBeat(at = performance.now()): number {
     const p = this.playing!;
-    return p.startBeat + (performance.now() - p.t0) / 1000 / (60 / this.bpm) - 0.03 / (60 / this.bpm);
+    return p.startBeat + (at - p.t0) / 1000 / (60 / this.bpm) - 0.03 / (60 / this.bpm);
   }
 
   /** Touche jouée pendant l'enregistrement : la note s'écrit au relâchement, calée sur la grille */
-  private recordNote(midi: number, on: boolean) {
+  private recordNote(midi: number, on: boolean, at = performance.now()) {
     const rec = this.recording;
     if (!rec || !this.playing) return;
-    const beat = this.nowBeat();
+    const beat = this.nowBeat(at);
     if (on) {
       rec.held.set(midi, beat);
       return;

@@ -2,7 +2,8 @@
  * Entrées de notes : piano USB (Web MIDI) + clavier d'ordinateur pour tester.
  * Cette couche est isolée pour pouvoir brancher plus tard une source MIDI native (app Mac).
  */
-export type NoteListener = (midi: number, on: boolean, velocity: number) => void;
+/** `at` : instant où le piano a envoyé la note (horloge de performance.now), pas celui où on la traite */
+export type NoteListener = (midi: number, on: boolean, velocity: number, at: number) => void;
 
 export interface InputStatus {
   supported: boolean;
@@ -45,8 +46,17 @@ export class InputManager {
     fn(this.status);
   }
 
-  private emit(midi: number, on: boolean, vel: number) {
-    for (const l of this.listeners) l(midi, on, vel);
+  /** Délais de traitement des derniers messages MIDI (ms) : réception par le piano → traitement par l'app */
+  private lags: number[] = [];
+
+  private emit(midi: number, on: boolean, vel: number, at = performance.now()) {
+    for (const l of this.listeners) l(midi, on, vel, at);
+  }
+
+  /** Délai MIDI mesuré sur les dernières notes (moyenne et maximum, en ms), ou null sans mesure */
+  midiLag(): { mean: number; max: number; count: number } | null {
+    if (!this.lags.length) return null;
+    return { mean: this.lags.reduce((a, b) => a + b, 0) / this.lags.length, max: Math.max(...this.lags), count: this.lags.length };
   }
 
   private setStatus(s: Partial<InputStatus>) {
@@ -72,7 +82,7 @@ export class InputManager {
     this.access.inputs.forEach((input) => {
       if (input.state !== 'connected') return;
       names.push(input.name || 'Piano MIDI');
-      input.onmidimessage = (ev) => this.handleMidi(ev.data);
+      input.onmidimessage = (ev) => this.handleMidi(ev.data, ev.timeStamp);
     });
     const outs: string[] = [];
     this.access.outputs.forEach((o) => {
@@ -133,17 +143,24 @@ export class InputManager {
     out.send([0xb0, 123, 0]); // « All Notes Off »
   }
 
-  private handleMidi(data: Uint8Array | null) {
+  private handleMidi(data: Uint8Array | null, stamp: number) {
     if (!data || data.length < 3) return;
     const cmd = data[0] & 0xf0;
     const note = data[1];
     const vel = data[2];
+    // instant d'arrivée du message (le traitement peut attendre que la page ait fini une image)
+    const now = performance.now();
+    const at = stamp > 0 && stamp <= now + 5 ? Math.min(stamp, now) : now;
+    if (cmd === 0x90 || cmd === 0x80) {
+      this.lags.push(now - at);
+      if (this.lags.length > 50) this.lags.shift();
+    }
     if (cmd === 0x90 && vel > 0) {
       // certains pianos renvoient les notes qu'on leur envoie : ce n'est pas la joueuse
-      if ((this.echoUntil.get(note) ?? 0) > performance.now()) return;
-      this.emit(note, true, vel);
+      if ((this.echoUntil.get(note) ?? 0) > at) return;
+      this.emit(note, true, vel, at);
     }
-    else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this.emit(note, false, 0);
+    else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this.emit(note, false, 0, at);
     else if (cmd === 0xb0) for (const l of this.controlListeners) l(note, vel);
   }
 
@@ -160,13 +177,13 @@ export class InputManager {
       const off = KEY_MAP[e.code];
       if (off === undefined || down.has(e.code)) return;
       down.add(e.code);
-      this.emit(60 + off + this.keyOctave * 12, true, 90);
+      this.emit(60 + off + this.keyOctave * 12, true, 90, Math.min(e.timeStamp || performance.now(), performance.now()));
     });
     window.addEventListener('keyup', (e) => {
       const off = KEY_MAP[e.code];
       if (off === undefined || !down.has(e.code)) return;
       down.delete(e.code);
-      this.emit(60 + off + this.keyOctave * 12, false, 0);
+      this.emit(60 + off + this.keyOctave * 12, false, 0, Math.min(e.timeStamp || performance.now(), performance.now()));
     });
   }
 }

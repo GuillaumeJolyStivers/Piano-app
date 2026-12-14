@@ -92,7 +92,7 @@ export class FreePlay {
     sel.value = this.sound;
     this.deps.synth.setSound(this.sound);
     this.deps.synth.unlock();
-    this.unsub.push(this.deps.input.onNote((m, on, v) => (on ? this.down(m, v) : this.up(m))));
+    this.unsub.push(this.deps.input.onNote((m, on, v, at) => (on ? this.down(m, v, at) : this.up(m, at))));
     this.unsub.push(this.deps.input.onControl((cc, v) => cc === 64 && this.setPedal(v >= 64)));
     this.trails = [];
     this.lastRec = [];
@@ -119,23 +119,27 @@ export class FreePlay {
     return $<HTMLInputElement>('free-appsound').checked;
   }
 
-  private down(midi: number, vel: number) {
+  /** Touches à garder allumées un instant : une note très brève (frappée et relâchée entre deux images) doit se voir */
+  private flash = new Map<number, number>();
+
+  private down(midi: number, vel: number, at = performance.now()) {
     if (!this.active) return;
+    this.flash.set(midi, at / 1000 + 0.25);
     if (this.held.has(midi) || this.sustained.has(midi)) this.stopVoice(midi);
     this.sustained.delete(midi);
     this.held.set(midi, vel);
     if (this.appSound()) this.deps.synth.noteOn(midi, vel);
-    const now = performance.now() / 1000;
+    const now = at / 1000;
     this.trails.push({ midi, start: now, end: null, vel });
     this.recent = [...this.recent.filter((m) => m !== midi), midi].slice(-8);
     if (this.rec) this.rec.open.set(midi, { time: now - this.rec.t0, vel });
     this.updateChord();
   }
 
-  private up(midi: number) {
+  private up(midi: number, at = performance.now()) {
     if (!this.active || !this.held.has(midi)) return;
     this.held.delete(midi);
-    const now = performance.now() / 1000;
+    const now = at / 1000;
     for (const t of this.trails) if (t.midi === midi && t.end === null) t.end = now;
     if (this.rec) {
       const o = this.rec.open.get(midi);
@@ -323,10 +327,19 @@ export class FreePlay {
     return null;
   }
 
+  private lagShown = 0;
+
   private loop = () => {
     if (!this.active) return;
     this.raf = requestAnimationFrame(this.loop);
     this.draw();
+    // délai MIDI mesuré (une fois par seconde) : utile pour voir si l'ordinateur traîne
+    const t = performance.now();
+    if (t - this.lagShown > 1000) {
+      this.lagShown = t;
+      const lag = this.deps.input.midiLag?.();
+      $('free-lag').textContent = lag ? `Délai MIDI : ${Math.round(lag.mean)} ms (max ${Math.round(lag.max)} ms)` : '';
+    }
   };
 
   private draw() {
@@ -364,12 +377,12 @@ export class FreePlay {
       ctx.fill();
     }
     // clavier
-    const on = (m: number) => this.held.has(m) || this.sustained.has(m);
+    const on = (m: number) => this.held.has(m) || this.sustained.has(m) || (this.flash.get(m) ?? 0) > now;
     for (let m = LO; m <= HI; m++) {
       if (isBlack(m)) continue;
       const k = L.x.get(m)!;
       const hue = ((m % 12) * 30 + 200) % 360;
-      ctx.fillStyle = on(m) ? `hsl(${hue}, 80%, ${this.held.has(m) ? 65 : 78}%)` : '#f4f5fb';
+      ctx.fillStyle = on(m) ? `hsl(${hue}, 80%, ${this.held.has(m) || (this.flash.get(m) ?? 0) > now ? 65 : 78}%)` : '#f4f5fb';
       ctx.fillRect(k.x + 0.5, L.top, k.w - 1, L.kh);
       if (m % 12 === 0) {
         ctx.fillStyle = '#5a6080';
@@ -382,7 +395,7 @@ export class FreePlay {
       if (!isBlack(m)) continue;
       const k = L.x.get(m)!;
       const hue = ((m % 12) * 30 + 200) % 360;
-      ctx.fillStyle = on(m) ? `hsl(${hue}, 75%, ${this.held.has(m) ? 50 : 62}%)` : '#151826';
+      ctx.fillStyle = on(m) ? `hsl(${hue}, 75%, ${this.held.has(m) || (this.flash.get(m) ?? 0) > now ? 50 : 62}%)` : '#151826';
       ctx.fillRect(k.x, L.top, k.w, L.kh * 0.62);
     }
   }
