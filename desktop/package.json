@@ -1,7 +1,7 @@
 {
   "name": "piano-rythme-mac",
   "productName": "Piano Rythme",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Piano Rythme, l'app Mac",
   "main": "main.cjs",
   "private": true,
