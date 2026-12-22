@@ -51,6 +51,7 @@ jobs:
         run: |
           npm ci
           npm run dist:win
+          npm run bundle
           ls -la release
       - name: Essai sur le PC (conversion complète)
         working-directory: desktop
@@ -74,4 +75,4 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ -n "$VERSION" ]; then TAG="win-v$VERSION"; fi
-          gh release create "$TAG" desktop/release/*.exe --target "$GITHUB_SHA" --title "Piano Rythme pour Windows ${TAG#win-v}" --notes-file desktop/LISEZ-MOI-Windows.md
+          gh release create "$TAG" desktop/release/*.exe desktop/release/update.json desktop/release/piano-rythme-web-*.bin.gz --target "$GITHUB_SHA" --title "Piano Rythme pour Windows ${TAG#win-v}" --notes-file desktop/LISEZ-MOI-Windows.md

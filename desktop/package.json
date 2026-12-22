@@ -1,7 +1,7 @@
 {
   "name": "piano-rythme-mac",
   "productName": "Piano Rythme",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Piano Rythme, l'app Mac",
   "main": "main.cjs",
   "private": true,
@@ -9,7 +9,8 @@
     "copy-app": "node copy-app.cjs",
     "start": "npm run copy-app && electron .",
     "dist": "npm run copy-app && electron-builder --mac --arm64 --publish never",
-    "dist:win": "npm run copy-app && electron-builder --win --x64 --publish never"
+    "dist:win": "npm run copy-app && electron-builder --win --x64 --publish never",
+    "bundle": "node make-web-bundle.cjs"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -21,6 +22,9 @@
     "copyright": "Piano Rythme",
     "files": [
       "main.cjs",
+      "preload.cjs",
+      "updater.cjs",
+      "updater-shell.cjs",
       "selftest.cjs",
       "app/**/*"
     ],

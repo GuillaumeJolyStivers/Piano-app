@@ -81,6 +81,51 @@ input.onStatus(() => queueMicrotask(() => {
 }));
 void input.init();
 
+// ---------------- Mises à jour (app Mac et Windows) ----------------
+
+interface UpdateState {
+  status: 'idle' | 'checking' | 'uptodate' | 'available' | 'manual' | 'downloading' | 'installing' | 'installed' | 'failed' | 'error';
+  version: string;
+  latest?: string;
+  progress?: number;
+  error?: string;
+}
+interface PianoApp {
+  updateState(): Promise<UpdateState>;
+  onUpdate(fn: (s: UpdateState) => void): () => void;
+  checkUpdate(): Promise<UpdateState>;
+  installUpdate(): Promise<boolean>;
+}
+// l'app Mac ou Windows expose ce pont ; le site ne l'a pas (il est toujours à jour)
+const pianoApp = (window as unknown as { pianoApp?: PianoApp }).pianoApp;
+if (pianoApp) {
+  const btn = $<HTMLButtonElement>('app-update');
+  const show = (s: UpdateState) => {
+    btn.title = `Version installée : ${s.version}`;
+    let text = '';
+    if (s.status === 'available') text = `⬆️ Mettre à jour (version ${s.latest})`;
+    else if (s.status === 'manual') text = `⬆️ Nouvelle version ${s.latest} : télécharger`;
+    else if (s.status === 'downloading') text = `Téléchargement de la mise à jour… ${Math.round((s.progress ?? 0) * 100)} %`;
+    else if (s.status === 'installing') text = 'Installation de la mise à jour…';
+    else if (s.status === 'failed') text = '⚠️ Mise à jour impossible : réessayer';
+    btn.textContent = text;
+    btn.classList.toggle('hidden', !text);
+    btn.disabled = s.status === 'downloading' || s.status === 'installing';
+    if (s.status === 'failed') btn.title = `La mise à jour a échoué (${s.error ?? 'erreur inconnue'}). Clique pour réessayer.`;
+  };
+  pianoApp.onUpdate(show);
+  void pianoApp.updateState().then(show);
+  btn.addEventListener('click', async () => {
+    const s = await pianoApp.updateState();
+    if (s.status === 'failed') {
+      show(await pianoApp.checkUpdate());
+      return;
+    }
+    // la fenêtre se recharge sur la nouvelle version une fois installée
+    await pianoApp.installUpdate();
+  });
+}
+
 // ---------------- Bibliothèque ----------------
 
 function bestKey(song: Song) {

@@ -6,13 +6,18 @@
 // isolée (COOP/COEP) : le moteur ONNX en mode multi-fils bloque les réseaux des temps et des accords
 // dans leurs processus de calcul (essayé le 4 décembre 2026, gain faible) ; on calcule comme le site.
 //
+// Mises à jour : voir updater.cjs (vérification à chaque démarrage, bouton « Mettre à jour » dans l'app).
+//
 // Autotest (construction sur un Mac de GitHub) : --selftest=<fichier audio> [--selftest-out=<rapport.json>]
 // convertit le fichier comme le ferait l'utilisatrice et écrit un rapport (temps, mémoire, calcul).
-const { app, BrowserWindow, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { Updater } = require('./updater.cjs');
 
-const ROOT = path.join(__dirname, 'app');
+const BUNDLED = path.join(__dirname, 'app');
+/** Dossier de l'app web servie : celle livrée avec l'app, ou celle d'une mise à jour installée */
+let ROOT = BUNDLED;
 const HOST = 'piano-rythme';
 const START = `app://${HOST}/index.html`;
 
@@ -77,6 +82,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
       // le jeu joue des sons dès le premier clic, et le rythme ne doit pas ralentir fenêtre en arrière-plan
       autoplayPolicy: 'no-user-gesture-required',
       backgroundThrottling: false,
@@ -103,7 +109,27 @@ app.whenReady().then(() => {
   const allowed = new Set(['midi', 'midiSysex', 'clipboard-sanitized-write']);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+  const updater = new Updater();
+  ROOT = updater.webRoot(BUNDLED);
   const win = createWindow();
+  updater.onChange((s) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('update:state', s);
+  });
+  ipcMain.handle('update:state', () => updater.state);
+  ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('update:install', async () => {
+    const ok = await updater.install();
+    if (ok) {
+      // nouvelle app web : servie dès maintenant, sans rien garder de l'ancienne en cache
+      ROOT = updater.webRoot(BUNDLED);
+      await session.defaultSession.clearCache();
+      await session.defaultSession.clearCodeCaches({});
+      for (const w of BrowserWindow.getAllWindows()) void w.loadURL(START);
+    }
+    return ok;
+  });
+  // version vérifiée à chaque démarrage (pas pendant l'autotest)
+  if (!selftest) void updater.check();
   if (selftest) require('./selftest.cjs').run(win, selftest, arg('selftest-out')).finally(() => app.exit(process.exitCode ?? 0));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
